@@ -1,0 +1,4 @@
+# Lambda 레이어용 의존성
+# 배포 시: pip install -r requirements.txt -t ./package/
+feedparser==6.0.11
+redis==5.0.7

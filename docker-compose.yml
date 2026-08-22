@@ -1,0 +1,87 @@
+version: "3.9"
+
+# ────────────────────────────────────────────────────────────────
+# finnews-scrap-assistant Docker Compose
+#
+# 설계 원칙:
+#   - FastAPI(backend)와 Redis를 동일 EC2 내 별도 컨테이너로 분리
+#   - 두 컨테이너는 내부 bridge 네트워크(finnews-net)로만 통신
+#   - Redis는 외부 포트 노출 없음 → EC2 외부에서 직접 접근 불가 (보안)
+#   - FastAPI만 0.0.0.0:8000 으로 외부 노출
+#
+# 실행:
+#   docker compose up -d
+# 종료:
+#   docker compose down
+# ────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── Redis 캐시 컨테이너 ──────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: finnews-redis
+    restart: unless-stopped
+
+    # 메모리 2중 방어선 (docs 설계 원칙 준수)
+    #   1차: Lambda가 적재 시 TTL 86400s 부여 (handler.py에서 처리)
+    #   2차: maxmemory 200mb 초과 시 allkeys-lru 로 자동 퇴출
+    command: >
+      redis-server
+      --maxmemory 200mb
+      --maxmemory-policy allkeys-lru
+      --loglevel notice
+
+    # Redis 포트는 내부 네트워크 전용 (외부 바인딩 없음)
+    expose:
+      - "6379"
+
+    networks:
+      - finnews-net
+
+    # 컨테이너 재시작 시 데이터 보존 (AOF 대신 가벼운 RDB 스냅샷 활용)
+    volumes:
+      - redis-data:/data
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── FastAPI 백엔드 컨테이너 ──────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: finnews-backend
+    restart: unless-stopped
+
+    ports:
+      # EC2 Security Group에서 8000 포트 인바운드(TCP) 허용 필요
+      - "${BACKEND_PORT:-8000}:8000"
+
+    environment:
+      # 내부 네트워크에서는 서비스명 'redis' 가 DNS로 자동 해석됨
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+
+    env_file:
+      - .env
+
+    depends_on:
+      redis:
+        condition: service_healthy
+
+    networks:
+      - finnews-net
+
+# ── 공유 네트워크 ─────────────────────────────────────────────
+networks:
+  finnews-net:
+    driver: bridge
+
+# ── 볼륨 ──────────────────────────────────────────────────────
+volumes:
+  redis-data:
+    driver: local
