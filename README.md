@@ -1,0 +1,1 @@
+# finnews-scrap-assistant
