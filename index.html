@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FinNews Assistant</title>
+    <!-- 1. Apple/Toss 스타일의 핵심: Pretendard 폰트 -->
+    <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+    
+    <!-- 2. Tailwind CSS 및 커스텀 컬러(Toss Blue, 배경색) 설정 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Pretendard', 'sans-serif'] },
+                    colors: {
+                        tossBlue: '#3182F6',
+                        tossBg: '#F2F4F6',
+                        tossCard: '#FFFFFF'
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { background-color: #F2F4F6; font-family: 'Pretendard', sans-serif; }
+        /* 스크롤바 숨기기 (맥북 스타일) */
+        ::-webkit-scrollbar { display: none; }
+    </style>
+</head>
+<body class="text-gray-900 antialiased">
+
+    <!-- 상단 네비게이션바 (Apple 스타일 Glassmorphism) -->
+    <nav class="fixed top-0 w-full z-50 bg-white/70 backdrop-blur-md border-b border-gray-200/50 transition-all">
+        <div class="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between">
+            <h1 class="text-xl font-extrabold tracking-tight cursor-pointer" onclick="navigate('home')">
+                FinNews<span class="text-tossBlue">.</span>
+            </h1>
+            <div class="flex gap-6 font-semibold text-gray-500">
+                <button onclick="navigate('home')" class="hover:text-gray-900 transition" id="nav-home">홈</button>
+                <button onclick="navigate('scrapbook')" class="hover:text-gray-900 transition" id="nav-scrap">보관함</button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- 메인 컨테이너 (GNB 높이만큼 여백) -->
+    <main class="max-w-5xl mx-auto px-6 pt-24 pb-20">
+
+        <!-- ==========================================
+             화면 1. 메인 홈 (검색 및 추천) 
+        =========================================== -->
+        <div id="view-home" class="block animate-fade-in">
+            <!-- 검색 영역 -->
+            <div class="mt-8 mb-12 text-center">
+                <h2 class="text-3xl font-bold mb-6">어떤 경제 이슈를 찾으시나요?</h2>
+                <div class="relative max-w-2xl mx-auto shadow-sm rounded-2xl bg-white flex items-center px-4 py-3 focus-within:ring-2 focus-within:ring-tossBlue transition">
+                    <span class="text-xl mr-3">🔍</span>
+                    <input type="text" placeholder="관심 기업명이나 키워드를 입력해보세요 (예: 삼성전자, 금리)" 
+                           class="w-full text-lg outline-none bg-transparent placeholder-gray-400">
+                </div>
+            </div>
+
+            <!-- 오늘의 추천 영역 (Track 2: DB 기반) -->
+            <h3 class="text-xl font-bold mb-4 flex items-center"><span class="text-tossBlue mr-2">✦</span> 맞춤 추천 기사</h3>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-12">
+                <!-- 카드 1 -->
+                <div onclick="navigate('detail')" class="bg-white p-6 rounded-3xl shadow-sm hover:shadow-md transition cursor-pointer transform hover:-translate-y-1">
+                    <div class="flex justify-between items-start mb-3">
+                        <span class="px-3 py-1 bg-gray-100 text-gray-600 text-xs font-bold rounded-lg">반도체</span>
+                        <span class="text-gray-400 text-sm">2시간 전</span>
+                    </div>
+                    <h4 class="text-lg font-bold mb-2">엔비디아 호실적에 HBM 수요 폭발… 삼성전자 "공급망 풀가동"</h4>
+                    <p class="text-gray-500 text-sm line-clamp-2">올해 하반기 글로벌 AI 반도체 시장이 예상치를 뛰어넘는 성장을 보이면서 국내 반도체 투톱의 주가가 일제히 상승했습니다.</p>
+                </div>
+                <!-- 카드 2 -->
+                <div onclick="navigate('detail')" class="bg-white p-6 rounded-3xl shadow-sm hover:shadow-md transition cursor-pointer transform hover:-translate-y-1">
+                    <div class="flex justify-between items-start mb-3">
+                        <span class="px-3 py-1 bg-gray-100 text-gray-600 text-xs font-bold rounded-lg">부동산</span>
+                        <span class="text-gray-400 text-sm">4시간 전</span>
+                    </div>
+                    <h4 class="text-lg font-bold mb-2">서울 아파트 거래량 3년 만에 최대치, 집값 바닥 찍었나</h4>
+                    <p class="text-gray-500 text-sm line-clamp-2">금리 인하 기대감이 선반영되면서 강남 3구를 중심으로 거래량이 폭증하고 있습니다.</p>
+                </div>
+            </div>
+
+            <!-- 오늘의 트렌드 영역 (Track 1: Redis RSS) -->
+            <h3 class="text-xl font-bold mb-4">오늘의 실시간 트렌드</h3>
+            <div class="space-y-3">
+                <div onclick="navigate('detail')" class="bg-white p-5 rounded-2xl shadow-sm hover:bg-gray-50 transition cursor-pointer flex justify-between items-center">
+                    <span class="font-semibold text-gray-800">한국은행, 기준금리 0.25%p 전격 인하</span>
+                    <span class="text-gray-400 text-sm">한국경제</span>
+                </div>
+                <div class="bg-white p-5 rounded-2xl shadow-sm hover:bg-gray-50 transition cursor-pointer flex justify-between items-center">
+                    <span class="font-semibold text-gray-800">애플 새 아이폰 공개 임박, 관련 부품주 '들썩'</span>
+                    <span class="text-gray-400 text-sm">매일경제</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==========================================
+             화면 2. 기사 구조화 및 상세 화면 
+        =========================================== -->
+        <div id="view-detail" class="hidden animate-fade-in">
+            <button onclick="navigate('home')" class="mb-6 text-gray-500 font-semibold flex items-center hover:text-gray-900 transition">
+                ← 뒤로가기
+            </button>
+            
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <!-- 왼쪽: 기사 원문 -->
+                <div class="bg-white p-8 rounded-3xl shadow-sm h-fit border border-gray-100">
+                    <span class="px-3 py-1 bg-blue-50 text-tossBlue text-sm font-bold rounded-lg mb-4 inline-block">경제 일반</span>
+                    <h2 class="text-2xl font-bold leading-snug mb-3">한국은행, 기준금리 0.25%p 전격 인하… 시장 "예상 밖 행보"</h2>
+                    <p class="text-gray-400 text-sm mb-8">한국경제 | 2026.08.29</p>
+                    
+                    <div class="text-gray-600 leading-relaxed text-lg mb-8">
+                        "한국은행 금융통화위원회가 29일 오전 열린 통화정책방향 결정회의에서 현재 연 3.50%인 기준금리를 3.25%로 0.25%포인트 인하했다. 최근 물가 상승률이 목표치에 근접하고 내수 침체 우려가 커지면서 선제적 대응에 나선 것으로 풀이된다..."
+                    </div>
+                    <button class="w-full py-4 bg-gray-50 text-gray-600 font-bold rounded-2xl hover:bg-gray-100 transition">기사 원문 브라우저로 보기</button>
+                </div>
+
+                <!-- 오른쪽: AI 토스 스타일 요약 카드 -->
+                <div class="bg-white p-8 rounded-3xl shadow-sm border border-gray-100 flex flex-col items-center justify-center min-h-[500px]" id="ai-panel">
+                    
+                    <!-- 요약 전 초기 화면 -->
+                    <div id="ai-initial" class="text-center">
+                        <div class="w-20 h-20 bg-blue-50 rounded-full flex items-center justify-center mx-auto mb-6">
+                            <span class="text-4xl">✨</span>
+                        </div>
+                        <h3 class="text-xl font-bold mb-2">기사 구조화</h3>
+                        <p class="text-gray-500 mb-8">What, Why, Next 3단계로<br>핵심만 빠르게 분석해 드립니다.</p>
+                        <button onclick="startSummary()" class="bg-tossBlue text-white font-bold py-4 px-10 rounded-2xl hover:bg-blue-600 transition transform hover:scale-105 active:scale-95 shadow-md">
+                            AI 분석 시작하기
+                        </button>
+                    </div>
+
+                    <!-- 요약 결과 (초기엔 숨김) -->
+                    <div id="ai-result" class="hidden w-full text-left">
+                        <div class="flex items-center gap-2 mb-8">
+                            <span class="text-2xl">💡</span>
+                            <h3 class="text-xl font-bold">AI 핵심 요약 리포트</h3>
+                        </div>
+                        
+                        <div class="space-y-6">
+                            <div>
+                                <h4 class="font-bold text-gray-900 mb-2 flex items-center gap-2"><div class="w-2 h-2 rounded-full bg-tossBlue"></div> What (핵심 상황)</h4>
+                                <p class="text-gray-600 bg-gray-50 p-4 rounded-2xl">한국은행이 기준금리를 3.50%에서 3.25%로 0.25%p 인하함.</p>
+                            </div>
+                            <div>
+                                <h4 class="font-bold text-gray-900 mb-2 flex items-center gap-2"><div class="w-2 h-2 rounded-full bg-red-400"></div> Why (발생 이유)</h4>
+                                <p class="text-gray-600 bg-gray-50 p-4 rounded-2xl">물가 안정세 진입과 장기화된 내수 침체 방어를 위한 선제적 경기 부양 목적.</p>
+                            </div>
+                            <div>
+                                <h4 class="font-bold text-gray-900 mb-2 flex items-center gap-2"><div class="w-2 h-2 rounded-full bg-green-400"></div> Next (시사점)</h4>
+                                <p class="text-gray-600 bg-gray-50 p-4 rounded-2xl">부동산/주식 시장 자금 유입 가능성 증가 및 시중 은행 수신금리 동반 하락 예상.</p>
+                            </div>
+                        </div>
+
+                        <button onclick="alert('보관함에 저장되었습니다!')" class="mt-8 w-full py-4 bg-gray-900 text-white font-bold rounded-2xl hover:bg-black transition active:scale-95">
+                            내 보관함에 스크랩하기
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==========================================
+             화면 3. 내 스크랩 보관함 
+        =========================================== -->
+        <div id="view-scrap" class="hidden animate-fade-in">
+            <h2 class="text-3xl font-bold mb-8">내 스크랩 보관함</h2>
+            
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <!-- 스크랩 카드 1 -->
+                <div onclick="navigate('detail')" class="bg-white p-6 rounded-3xl shadow-sm hover:shadow-md transition cursor-pointer">
+                    <h4 class="font-bold mb-3 line-clamp-2">한국은행, 기준금리 0.25%p 전격 인하</h4>
+                    <p class="text-gray-500 text-sm mb-4 line-clamp-2">물가 안정세 진입과 내수 침체 방어를 위한 선제적 조치로 풀이됩니다.</p>
+                    <div class="flex gap-2">
+                        <span class="px-2 py-1 bg-gray-100 text-gray-600 text-xs font-bold rounded-lg">#금리인하</span>
+                        <span class="px-2 py-1 bg-gray-100 text-gray-600 text-xs font-bold rounded-lg">#거시경제</span>
+                    </div>
+                </div>
+                <!-- 스크랩 카드 2 -->
+                <div onclick="navigate('detail')" class="bg-white p-6 rounded-3xl shadow-sm hover:shadow-md transition cursor-pointer">
+                    <h4 class="font-bold mb-3 line-clamp-2">애플 새 아이폰 공개 임박, 관련 부품주 '들썩'</h4>
+                    <p class="text-gray-500 text-sm mb-4 line-clamp-2">아이폰 신제품 출시 기대감에 LG이노텍 등 국내 주요 부품사 주가가 상승세입니다.</p>
+                    <div class="flex gap-2">
+                        <span class="px-2 py-1 bg-gray-100 text-gray-600 text-xs font-bold rounded-lg">#IT기기</span>
+                        <span class="px-2 py-1 bg-gray-100 text-gray-600 text-xs font-bold rounded-lg">#주식</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- 화면 전환 및 로직 제어용 JavaScript -->
+    <script>
+        function navigate(viewId) {
+            // 모든 화면 숨기기
+            document.getElementById('view-home').classList.add('hidden');
+            document.getElementById('view-detail').classList.add('hidden');
+            document.getElementById('view-scrap').classList.add('hidden');
+            
+            // 메뉴 색상 리셋
+            document.getElementById('nav-home').classList.replace('text-gray-900', 'text-gray-500');
+            document.getElementById('nav-scrap').classList.replace('text-gray-900', 'text-gray-500');
+
+            // 선택된 화면 띄우기
+            document.getElementById('view-' + viewId).classList.remove('hidden');
+            
+            // 네비게이션 메뉴 활성화 색상 처리
+            if(viewId === 'home') document.getElementById('nav-home').classList.replace('text-gray-500', 'text-gray-900');
+            if(viewId === 'scrapbook') document.getElementById('nav-scrap').classList.replace('text-gray-500', 'text-gray-900');
+            
+            window.scrollTo(0, 0); // 화면 전환 시 맨 위로 스크롤
+        }
+
+        function startSummary() {
+            const btn = event.currentTarget;
+            btn.innerHTML = `<div class="inline-block animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2"></div> 분석 중...`;
+            
+            // 2초 뒤 요약 결과 화면으로 전환
+            setTimeout(() => {
+                document.getElementById('ai-initial').classList.add('hidden');
+                document.getElementById('ai-result').classList.remove('hidden');
+                
+                // 패널 정렬 위로 올리기
+                const panel = document.getElementById('ai-panel');
+                panel.classList.remove('justify-center');
+                panel.classList.add('justify-start');
+            }, 2000);
+        }
+    </script>
+</body>
+</html>
