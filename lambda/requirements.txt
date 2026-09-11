@@ -1,4 +1,4 @@
 # Lambda 레이어용 의존성
+# boto3는 Lambda 런타임에 기본 내장 → 패키징 불필요
 # 배포 시: pip install -r requirements.txt -t ./package/
 feedparser==6.0.11
-redis==5.0.7
