@@ -44,7 +44,7 @@ AWS_REGION     = os.getenv("AWS_REGION", "ap-northeast-2")
 S3_KEY         = "news/latest.json"
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 
-CACHE_REFRESH_INTERVAL = 3600  # 1시간 (초)
+CACHE_REFRESH_INTERVAL = 21600  # 6시간 (초)
 
 # ── 메모리 캐시 상태 ─────────────────────────────────────────────
 # Lambda가 S3에 기록한 latest.json을 FastAPI가 로드해서 메모리에 보관.
