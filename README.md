@@ -167,3 +167,22 @@ Lambda → S3(latest.json) → FastAPI(시작 시 S3 로드, 1시간 자동 갱�
 | **Data Pipeline** | EventBridge + Lambda | 1시간 간격 RSS 수집 → S3 저장 |
 | **Cache** | S3 + 서버 메모리 | latest.json을 FastAPI가 메모리에 로드 (Redis 대체) |
 | **AI / LLM** | OpenAI API (gpt-4o-mini) | 기사 제목 기반 What/Why/Next 구조 요약 |
+
+---
+
+## v3.0 변경 사항 (2026-12-03)
+
+### 🚀 주요 신규 기능
+- **자체 회원가입 / 로그인 (`users` DB + bcrypt + JWT)**: 사용자별 계정 생성 및 인증 지원
+- **개인별 RSS 검색 키워드 DB (`user_keywords`)**: 기존 하드코딩 키워드 제거, UI에서 계정별 키워드 편집 가능
+  - **익일 적용 정책:** 오늘 키워드를 추가/수정/삭제하면 **다음날 오전 06:00(KST) 스케줄러부터** 수집에 반영됨 (`effective_from = tomorrow_kst`)
+- **스크랩 보관함 (`scraps` DB)**: 수집된 기사에서 클릭 한 번으로 URL 및 메모 영구 저장, 중복 스크랩 방지, AI 요약 자동 연동
+- **LLM API 4단계 요약 파이프라인 (`POST /summarize`)**:
+  1. `article_summaries` DB 캐시 우선 조회 (`url_hash` SHA-256)
+  2. 경량 본문 추출 시도 (`httpx` + `HTMLParser`) + 메타데이터 Fallback
+  3. System/User 역할 분리 프롬프트 + JSON Schema (`one_line`, `what`, `why`, `next`, `key_points`, `sentiment`, `tags`)
+  4. 토큰·지연시간·분석 근거(`basis`) 메타데이터 반환 및 스크랩 자동 연결
+
+### 🏗️ 인프라 단순화 (ALB + Public EC2)
+- Private Subnet의 RDS 및 Read Replica 구성을 생략하고, **Public Subnet 단일 EC2 내 Docker Compose (`FastAPI` + `PostgreSQL 16`) + 앞단 `ALB`** 구조로 통합
+- 자세한 AWS 세팅 절차 및 LLM API 설계 설명은 [AWS_SETUP_AND_LLM_DESIGN.md](docs/AWS_SETUP_AND_LLM_DESIGN.md) 참고

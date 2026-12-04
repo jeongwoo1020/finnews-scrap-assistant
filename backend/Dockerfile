@@ -18,4 +18,4 @@ COPY . .
 # FastAPI 서버 실행 (uvicorn)
 #   - host 0.0.0.0: 컨테이너 외부(EC2)에서도 접근 가능
 #   - reload=False: 프로덕션 환경
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]

@@ -1,39 +1,60 @@
-version: "3.9"
-
 # ────────────────────────────────────────────────────────────────
-# finnews-scrap-assistant Docker Compose (v2.0)
+# finnews-scrap-assistant Docker Compose (v3.0)
 #
-# 변경 사항 (v2.0):
-#   - Redis 컨테이너 제거
-#   - FastAPI가 S3에서 직접 뉴스 데이터를 로드
-#   - 컨테이너가 1개로 단순화됨
+# 구성 (단일 EC2 Public Subnet + 앞단 ALB):
+#   - db      : PostgreSQL 16 (EC2 내부 Docker 볼륨 영구 저장, RDS 대체)
+#   - backend : FastAPI + 일일 RSS 스케줄러 + LLM 요약 API + 프론트엔드 서빙
 #
-# 실행: docker compose up -d
+# 실행: docker compose up -d --build
 # ────────────────────────────────────────────────────────────────
 
 services:
+  db:
+    image: postgres:16-alpine
+    container_name: finnews-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-finnews}
+      POSTGRES_USER: ${POSTGRES_USER:-finnews}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-finnews_secret_pw}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-finnews} -d ${POSTGRES_DB:-finnews}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
-  # ── FastAPI 백엔드 ───────────────────────────────────────────
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
     container_name: finnews-backend
     restart: unless-stopped
-
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "${BACKEND_PORT:-8000}:8000"
-
+    volumes:
+      - ./index.html:/app/frontend/index.html:ro
     environment:
-      S3_BUCKET_NAME:          ${S3_BUCKET_NAME}
-      AWS_REGION:              ${AWS_REGION:-ap-northeast-2}
-      OPENAI_API_KEY:          ${OPENAI_API_KEY}
-
-      # ── AWS 자격증명 ──────────────────────────────────────────
-      # EC2에서는 IAM Instance Role을 사용하므로 이 값을 비워두면 됨.
-      # 로컬 개발 시에는 .env 파일에 실제 키를 입력.
-      AWS_ACCESS_KEY_ID:       ${AWS_ACCESS_KEY_ID:-}
-      AWS_SECRET_ACCESS_KEY:   ${AWS_SECRET_ACCESS_KEY:-}
-
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-finnews}:${POSTGRES_PASSWORD:-finnews_secret_pw}@db:5432/${POSTGRES_DB:-finnews}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-this-to-a-long-random-secret}
+      JWT_EXPIRE_HOURS: ${JWT_EXPIRE_HOURS:-24}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      COLLECT_HOUR_KST: ${COLLECT_HOUR_KST:-6}
+      COLLECT_MINUTE_KST: ${COLLECT_MINUTE_KST:-0}
+      ENABLE_SCHEDULER: ${ENABLE_SCHEDULER:-true}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      S3_BUCKET_NAME: ${S3_BUCKET_NAME:-}
+      AWS_REGION: ${AWS_REGION:-ap-northeast-2}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
     env_file:
       - .env
+
+volumes:
+  pgdata:

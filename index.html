@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FinNews Assistant</title>
+    <title>FinNews Assistant · 맞춤형 경제뉴스 & AI 요약</title>
     <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -13,7 +13,7 @@
                     fontFamily: { sans: ['Pretendard', 'sans-serif'] },
                     colors: {
                         tossBlue: '#3182F6',
-                        tossBg:   '#F2F4F6',
+                        tossBg: '#F2F4F6',
                     }
                 }
             }
@@ -21,193 +21,814 @@
     </script>
     <style>
         body { background-color: #F2F4F6; font-family: 'Pretendard', sans-serif; }
-        ::-webkit-scrollbar { display: none; }
         .fade-in { animation: fadeIn 0.2s ease; }
-        @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
         .spinner { border: 3px solid #e5e7eb; border-top-color: #3182F6; border-radius: 50%; width: 20px; height: 20px; animation: spin 0.7s linear infinite; display: inline-block; }
         @keyframes spin { to { transform: rotate(360deg); } }
     </style>
 </head>
-<body class="text-gray-900 antialiased">
+<body class="text-gray-900 antialiased min-h-screen">
 
-    <!-- ── 네비게이션 ─────────────────────────────────────────── -->
-    <nav class="fixed top-0 w-full z-50 bg-white/70 backdrop-blur-md border-b border-gray-200/50">
-        <div class="max-w-4xl mx-auto px-6 h-16 flex items-center justify-between">
-            <h1 class="text-xl font-extrabold tracking-tight cursor-pointer" onclick="showHome()">
-                FinNews<span class="text-tossBlue">.</span>
-            </h1>
-        </div>
-    </nav>
+    <!-- ── 상단 네비게이션 ─────────────────────────────────────── -->
+    <nav class="fixed top-0 w-full z-50 bg-white/85 backdrop-blur-md border-b border-gray-200/60">
+        <div class="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between gap-4">
+            <div class="flex items-center gap-6">
+                <h1 class="text-xl font-extrabold tracking-tight cursor-pointer flex items-center gap-1.5" onclick="switchTab('news')">
+                    FinNews<span class="text-tossBlue">.</span>
+                    <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-tossBlue">v3</span>
+                </h1>
 
-    <main class="max-w-4xl mx-auto px-6 pt-24 pb-20">
-
-        <!-- ══════════════════════════════════════════
-             화면 1: 홈 (검색)
-        ══════════════════════════════════════════ -->
-        <div id="view-home">
-
-            <!-- 검색 헤더 -->
-            <div class="mt-6 mb-10 text-center">
-                <h2 class="text-3xl font-bold mb-2">오늘의 경제 뉴스</h2>
-                <p class="text-gray-500 mb-8">관심 기업명이나 키워드를 검색하세요</p>
-
-                <div class="relative max-w-xl mx-auto bg-white shadow-sm rounded-2xl flex items-center px-4 py-3 focus-within:ring-2 focus-within:ring-tossBlue transition">
-                    <span class="text-gray-400 mr-3">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"/>
-                        </svg>
-                    </span>
-                    <input
-                        id="search-input"
-                        type="text"
-                        placeholder="삼성전자, 금리, 부동산..."
-                        class="w-full text-base outline-none bg-transparent placeholder-gray-400"
-                        onkeydown="if(event.key==='Enter') searchNews()"
-                    >
-                    <button onclick="searchNews()" class="ml-2 bg-tossBlue text-white text-sm font-bold px-5 py-2 rounded-xl hover:bg-blue-600 transition active:scale-95 whitespace-nowrap">
-                        검색
+                <div id="nav-tabs" class="hidden sm:flex items-center gap-1">
+                    <button id="tab-btn-news" onclick="switchTab('news')"
+                        class="px-3.5 py-2 rounded-xl text-sm font-semibold text-gray-600 hover:bg-gray-100 transition">
+                        오늘의 뉴스
                     </button>
-                </div>
-
-                <!-- 빠른 검색 태그 -->
-                <div class="flex flex-wrap justify-center gap-2 mt-4">
-                    <button onclick="quickSearch('경제')"    class="px-4 py-1.5 bg-white rounded-full text-sm text-gray-600 font-medium hover:bg-tossBlue hover:text-white transition shadow-sm">📈 경제</button>
-                    <button onclick="quickSearch('금리')"    class="px-4 py-1.5 bg-white rounded-full text-sm text-gray-600 font-medium hover:bg-tossBlue hover:text-white transition shadow-sm">🏦 금리</button>
-                    <button onclick="quickSearch('주식')"    class="px-4 py-1.5 bg-white rounded-full text-sm text-gray-600 font-medium hover:bg-tossBlue hover:text-white transition shadow-sm">📊 주식</button>
-                    <button onclick="quickSearch('부동산')"  class="px-4 py-1.5 bg-white rounded-full text-sm text-gray-600 font-medium hover:bg-tossBlue hover:text-white transition shadow-sm">🏠 부동산</button>
-                    <button onclick="quickSearch('환율')"    class="px-4 py-1.5 bg-white rounded-full text-sm text-gray-600 font-medium hover:bg-tossBlue hover:text-white transition shadow-sm">💱 환율</button>
+                    <button id="tab-btn-scraps" onclick="switchTab('scraps')"
+                        class="px-3.5 py-2 rounded-xl text-sm font-semibold text-gray-600 hover:bg-gray-100 transition flex items-center gap-1.5">
+                        내 스크랩
+                        <span id="nav-scrap-count" class="text-xs px-1.5 py-0.5 rounded-md bg-gray-100 text-gray-600">0</span>
+                    </button>
+                    <button id="tab-btn-keywords" onclick="switchTab('keywords')"
+                        class="px-3.5 py-2 rounded-xl text-sm font-semibold text-gray-600 hover:bg-gray-100 transition">
+                        키워드 설정
+                    </button>
                 </div>
             </div>
 
-            <!-- 검색 결과 영역 -->
-            <div id="results-area"></div>
+            <div id="nav-user-area" class="hidden items-center gap-3">
+                <span class="text-sm text-gray-600 font-medium hidden md:inline">
+                    <strong id="nav-username" class="text-gray-900"></strong>님
+                </span>
+                <button onclick="logout()" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-gray-100 text-gray-600 hover:bg-gray-200 transition">
+                    로그아웃
+                </button>
+            </div>
         </div>
 
-        <!-- ══════════════════════════════════════════
-             화면 2: 기사 상세 + AI 요약
-        ══════════════════════════════════════════ -->
-        <div id="view-detail" class="hidden fade-in">
+        <!-- 모바일 하단 탭 바 -->
+        <div id="mobile-tabs" class="hidden sm:hidden border-t border-gray-100 bg-white px-4 py-2 flex justify-around text-xs font-semibold">
+            <button onclick="switchTab('news')" class="py-1 text-gray-700">오늘의 뉴스</button>
+            <button onclick="switchTab('scraps')" class="py-1 text-gray-700">내 스크랩</button>
+            <button onclick="switchTab('keywords')" class="py-1 text-gray-700">키워드 설정</button>
+        </div>
+    </nav>
 
-            <button onclick="showHome()" class="mb-6 flex items-center gap-1 text-gray-500 font-semibold hover:text-gray-900 transition">
+    <!-- 토스트 메시지 -->
+    <div id="toast" class="hidden fixed bottom-6 right-6 z-50 bg-gray-900 text-white text-sm font-medium px-4 py-3 rounded-2xl shadow-lg fade-in"></div>
+
+    <main class="max-w-5xl mx-auto px-5 pt-24 pb-20">
+
+        <!-- ══════════════════════════════════════════
+             화면 0: 로그인 / 회원가입
+        ══════════════════════════════════════════ -->
+        <section id="view-auth" class="max-w-md mx-auto mt-8 fade-in">
+            <div class="bg-white rounded-3xl shadow-sm border border-gray-100 p-8">
+                <div class="text-center mb-6">
+                    <h2 class="text-2xl font-extrabold mb-1">맞춤형 뉴스 스크랩 & AI 요약</h2>
+                    <p class="text-sm text-gray-500">나만의 RSS 키워드로 매일 뉴스를 모아보세요</p>
+                </div>
+
+                <div class="grid grid-cols-2 bg-gray-100 p-1 rounded-2xl mb-6">
+                    <button id="auth-tab-login" onclick="setAuthMode('login')"
+                        class="py-2 rounded-xl text-sm font-bold bg-white text-gray-900 shadow-sm transition">
+                        로그인
+                    </button>
+                    <button id="auth-tab-register" onclick="setAuthMode('register')"
+                        class="py-2 rounded-xl text-sm font-bold text-gray-500 transition">
+                        회원가입
+                    </button>
+                </div>
+
+                <form onsubmit="submitAuth(event)" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-600 mb-1.5">아이디</label>
+                        <input id="auth-username" type="text" required minlength="3" placeholder="영문/숫자 3자 이상"
+                            class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-tossBlue text-sm" />
+                    </div>
+
+                    <div id="auth-displayname-group" class="hidden">
+                        <label class="block text-xs font-bold text-gray-600 mb-1.5">이름 / 닉네임 (선택)</label>
+                        <input id="auth-displayname" type="text" placeholder="예: 정우"
+                            class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-tossBlue text-sm" />
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-gray-600 mb-1.5">비밀번호</label>
+                        <input id="auth-password" type="password" required minlength="4" placeholder="4자 이상 입력"
+                            class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-tossBlue text-sm" />
+                    </div>
+
+                    <div id="auth-keywords-group" class="hidden">
+                        <label class="block text-xs font-bold text-gray-600 mb-1.5">초기 구독 RSS 키워드 (쉼표로 구분)</label>
+                        <input id="auth-keywords" type="text" value="AI, 경제, 금리, 반도체, 주식"
+                            class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-tossBlue text-sm" />
+                        <p class="text-xs text-gray-400 mt-1.5">가입 후 '키워드 설정'에서 언제든 수정 가능 (다음날 스케줄러부터 반영)</p>
+                    </div>
+
+                    <p id="auth-error" class="hidden text-xs text-red-500 font-semibold"></p>
+
+                    <button id="auth-submit-btn" type="submit"
+                        class="w-full py-3.5 bg-tossBlue text-white font-bold rounded-2xl hover:bg-blue-600 transition active:scale-[0.99]">
+                        로그인
+                    </button>
+                </form>
+            </div>
+        </section>
+
+        <!-- ══════════════════════════════════════════
+             화면 1: 오늘의 수집 기사 피드
+        ══════════════════════════════════════════ -->
+        <section id="view-news" class="hidden fade-in">
+            <!-- 상단 요약 배너 -->
+            <div class="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 mb-6">
+                <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div>
+                        <div class="flex items-center gap-2 mb-1">
+                            <span class="text-xs font-bold px-2.5 py-1 rounded-lg bg-blue-50 text-tossBlue" id="news-date-badge">수집일</span>
+                            <span class="text-xs text-gray-400">매일 06:00 KST 자동 수집</span>
+                        </div>
+                        <h2 class="text-2xl font-extrabold">내 맞춤 수집 뉴스</h2>
+                        <div id="news-keyword-summary" class="flex flex-wrap items-center gap-1.5 mt-2 text-xs"></div>
+                    </div>
+
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <select id="news-date-select" onchange="loadNews()" class="px-3 py-2 rounded-xl border border-gray-200 text-sm bg-white font-medium"></select>
+                        <button onclick="collectNowForTest()" id="collect-now-btn"
+                            title="원래 키워드 수정은 다음날 06:00 스케줄러부터 적용되지만, 테스트를 위해 지금 즉시 수집을 실행합니다."
+                            class="px-4 py-2 rounded-xl bg-gray-900 text-white text-xs font-bold hover:bg-gray-800 transition flex items-center gap-1.5">
+                            <span>⚡</span>
+                            <span>지금 즉시 수집(테스트)</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 검색바 + 키워드 필터 칩 -->
+                <div class="mt-5 pt-5 border-t border-gray-100 space-y-3">
+                    <div class="flex items-center gap-2 bg-gray-50 rounded-2xl px-4 py-2.5 border border-gray-200/70 focus-within:ring-2 focus-within:ring-tossBlue bg-white">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"/>
+                        </svg>
+                        <input id="news-search-input" type="text" placeholder="수집된 기사 제목 또는 키워드 필터..."
+                            class="w-full text-sm bg-transparent outline-none"
+                            onkeydown="if(event.key==='Enter') loadNews()" />
+                        <button onclick="loadNews()" class="px-4 py-1.5 bg-tossBlue text-white text-xs font-bold rounded-xl hover:bg-blue-600 transition">
+                            필터
+                        </button>
+                    </div>
+                    <div id="news-filter-chips" class="flex flex-wrap gap-2"></div>
+                </div>
+            </div>
+
+            <div id="news-results-area"></div>
+        </section>
+
+        <!-- ══════════════════════════════════════════
+             화면 2: 기사 상세 + AI 요약 결과 화면
+        ══════════════════════════════════════════ -->
+        <section id="view-detail" class="hidden fade-in">
+            <button onclick="backFromDetail()" class="mb-5 flex items-center gap-1 text-gray-500 font-semibold hover:text-gray-900 transition text-sm">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7"/>
                 </svg>
-                뒤로가기
+                목록으로 돌아가기
             </button>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <!-- 왼쪽: 기사 정보 & 스크랩 등록 -->
+                <div class="lg:col-span-5 bg-white p-7 rounded-3xl shadow-sm border border-gray-100 h-fit space-y-5">
+                    <div>
+                        <span id="detail-keyword" class="px-3 py-1 bg-blue-50 text-tossBlue text-xs font-bold rounded-lg inline-block mb-3"></span>
+                        <h2 id="detail-title" class="text-xl font-bold leading-snug mb-2"></h2>
+                        <p id="detail-meta" class="text-gray-400 text-xs"></p>
+                    </div>
 
-                <!-- 왼쪽: 기사 정보 -->
-                <div class="bg-white p-8 rounded-3xl shadow-sm border border-gray-100 h-fit">
-                    <span id="detail-keyword" class="px-3 py-1 bg-blue-50 text-tossBlue text-sm font-bold rounded-lg mb-4 inline-block"></span>
-                    <h2 id="detail-title" class="text-xl font-bold leading-snug mb-3"></h2>
-                    <p id="detail-meta"   class="text-gray-400 text-sm mb-8"></p>
-                    <a id="detail-link" href="#" target="_blank" rel="noopener noreferrer"
-                       class="block w-full py-4 bg-gray-50 text-gray-600 font-bold rounded-2xl hover:bg-gray-100 transition text-center">
-                        기사 원문 보기 →
-                    </a>
+                    <div class="p-3 bg-gray-50 rounded-2xl text-xs text-gray-500 break-all">
+                        <span class="font-bold text-gray-700 block mb-1">기사 원문 URL</span>
+                        <span id="detail-url-text"></span>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-gray-600 mb-1.5">스크랩 메모 (선택)</label>
+                        <textarea id="detail-scrap-memo" rows="2" placeholder="중요 포인트나 투자 아이디어를 기록해두세요"
+                            class="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-tossBlue"></textarea>
+                    </div>
+
+                    <div class="space-y-2.5">
+                        <button id="detail-scrap-btn" onclick="toggleDetailScrap()"
+                            class="w-full py-3.5 rounded-2xl font-bold text-sm transition flex items-center justify-center gap-2 bg-gray-900 text-white hover:bg-gray-800">
+                            <span>🔖</span>
+                            <span id="detail-scrap-btn-text">이 기사 스크랩 등록</span>
+                        </button>
+
+                        <a id="detail-link" href="#" target="_blank" rel="noopener noreferrer"
+                           class="block w-full py-3.5 bg-gray-100 text-gray-700 font-bold text-sm rounded-2xl hover:bg-gray-200 transition text-center">
+                            원문 기사 새 창에서 열기 ↗
+                        </a>
+                    </div>
                 </div>
 
-                <!-- 오른쪽: AI 요약 패널 -->
-                <div class="bg-white p-8 rounded-3xl shadow-sm border border-gray-100">
-
+                <!-- 오른쪽: AI LLM 요약 결과 패널 -->
+                <div class="lg:col-span-7 bg-white p-7 rounded-3xl shadow-sm border border-gray-100">
                     <!-- 초기 상태 -->
-                    <div id="ai-initial" class="flex flex-col items-center justify-center min-h-72 text-center">
-                        <div class="w-20 h-20 bg-blue-50 rounded-full flex items-center justify-center mx-auto mb-6">
-                            <span class="text-4xl">✨</span>
+                    <div id="ai-initial" class="flex flex-col items-center justify-center min-h-80 text-center">
+                        <div class="w-16 h-16 bg-blue-50 rounded-full flex items-center justify-center mb-5">
+                            <span class="text-3xl">✨</span>
                         </div>
-                        <h3 class="text-xl font-bold mb-2">AI 핵심 요약</h3>
-                        <p class="text-gray-500 mb-8">What · Why · Next 3단계로<br>이 기사의 핵심을 분석해드립니다.</p>
-                        <button onclick="startSummary()" id="summarize-btn"
-                            class="bg-tossBlue text-white font-bold py-4 px-10 rounded-2xl hover:bg-blue-600 transition transform hover:scale-105 active:scale-95 shadow-md">
-                            AI 분석 시작하기
+                        <h3 class="text-xl font-bold mb-2">AI 핵심 요약 리포트</h3>
+                        <p class="text-sm text-gray-500 mb-6 leading-relaxed">
+                            LLM API가 기사의 핵심 상황(What), 배경(Why), 시사점(Next)과<br>
+                            핵심 포인트 · 시장 감성을 구조화하여 요약합니다.
+                        </p>
+                        <button onclick="startSummary(false)"
+                            class="bg-tossBlue text-white font-bold py-3.5 px-8 rounded-2xl hover:bg-blue-600 transition shadow-sm">
+                            AI 요약 생성하기
                         </button>
                     </div>
 
                     <!-- 로딩 상태 -->
-                    <div id="ai-loading" class="hidden flex flex-col items-center justify-center min-h-72">
+                    <div id="ai-loading" class="hidden flex flex-col items-center justify-center min-h-80">
                         <div class="spinner mb-4"></div>
-                        <p class="text-gray-400 font-medium">AI가 기사를 분석 중입니다...</p>
+                        <p class="text-gray-600 font-semibold text-sm">LLM API가 기사를 분석하고 있습니다...</p>
+                        <p class="text-gray-400 text-xs mt-1">본문 추출 및 구조화 JSON 생성 중</p>
                     </div>
 
                     <!-- 요약 결과 -->
-                    <div id="ai-result" class="hidden">
-                        <div class="flex items-center gap-2 mb-6">
-                            <span class="text-2xl">💡</span>
-                            <h3 class="text-xl font-bold">AI 핵심 요약 리포트</h3>
+                    <div id="ai-result" class="hidden space-y-5">
+                        <div class="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-gray-100">
+                            <div class="flex items-center gap-2">
+                                <span class="text-xl">💡</span>
+                                <h3 class="text-lg font-extrabold">AI 핵심 요약 리포트</h3>
+                                <span id="summary-sentiment" class="text-xs font-bold px-2.5 py-1 rounded-full"></span>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <span id="summary-meta-badge" class="text-[11px] font-medium px-2.5 py-1 rounded-lg bg-gray-100 text-gray-500"></span>
+                                <button onclick="startSummary(true)" class="text-xs font-semibold text-tossBlue hover:underline">
+                                    재분석
+                                </button>
+                            </div>
                         </div>
-                        <div class="space-y-4">
+
+                        <div class="bg-blue-50/70 border border-blue-100 rounded-2xl p-4">
+                            <span class="text-[11px] font-bold text-tossBlue uppercase tracking-wide block mb-1">한 줄 핵심 요약</span>
+                            <p id="summary-oneline" class="text-gray-900 font-semibold text-sm leading-relaxed"></p>
+                        </div>
+
+                        <div class="space-y-3.5">
                             <div>
-                                <h4 class="font-bold text-gray-900 mb-2 flex items-center gap-2">
-                                    <div class="w-2.5 h-2.5 rounded-full bg-tossBlue flex-shrink-0"></div>
-                                    What (핵심 상황)
+                                <h4 class="font-bold text-sm text-gray-900 mb-1.5 flex items-center gap-2">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-tossBlue"></span>
+                                    What · 핵심 상황
                                 </h4>
-                                <p id="summary-what" class="text-gray-600 bg-gray-50 p-4 rounded-2xl leading-relaxed"></p>
+                                <p id="summary-what" class="text-sm text-gray-600 bg-gray-50 p-4 rounded-2xl leading-relaxed"></p>
                             </div>
                             <div>
-                                <h4 class="font-bold text-gray-900 mb-2 flex items-center gap-2">
-                                    <div class="w-2.5 h-2.5 rounded-full bg-red-400 flex-shrink-0"></div>
-                                    Why (발생 이유)
+                                <h4 class="font-bold text-sm text-gray-900 mb-1.5 flex items-center gap-2">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-rose-400"></span>
+                                    Why · 발생 배경 및 원인
                                 </h4>
-                                <p id="summary-why" class="text-gray-600 bg-gray-50 p-4 rounded-2xl leading-relaxed"></p>
+                                <p id="summary-why" class="text-sm text-gray-600 bg-gray-50 p-4 rounded-2xl leading-relaxed"></p>
                             </div>
                             <div>
-                                <h4 class="font-bold text-gray-900 mb-2 flex items-center gap-2">
-                                    <div class="w-2.5 h-2.5 rounded-full bg-green-400 flex-shrink-0"></div>
-                                    Next (시사점)
+                                <h4 class="font-bold text-sm text-gray-900 mb-1.5 flex items-center gap-2">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                                    Next · 시장 시사점 및 전망
                                 </h4>
-                                <p id="summary-next" class="text-gray-600 bg-gray-50 p-4 rounded-2xl leading-relaxed"></p>
+                                <p id="summary-next" class="text-sm text-gray-600 bg-gray-50 p-4 rounded-2xl leading-relaxed"></p>
                             </div>
+                        </div>
+
+                        <div>
+                            <h4 class="font-bold text-sm text-gray-900 mb-2">핵심 포인트</h4>
+                            <ul id="summary-keypoints" class="space-y-1.5 text-sm text-gray-700 bg-gray-50 p-4 rounded-2xl"></ul>
+                        </div>
+
+                        <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+                            <div id="summary-tags" class="flex flex-wrap gap-1.5"></div>
+                            <button onclick="saveScrapFromSummary()" class="px-4 py-2 rounded-xl bg-gray-900 text-white text-xs font-bold hover:bg-gray-800 transition">
+                                🔖 요약 포함 스크랩 저장
+                            </button>
                         </div>
                     </div>
 
                     <!-- 에러 상태 -->
-                    <div id="ai-error" class="hidden flex flex-col items-center justify-center min-h-72 text-center">
-                        <span class="text-4xl mb-4">⚠️</span>
-                        <p class="text-gray-600 font-medium mb-2">요약 중 오류가 발생했습니다.</p>
-                        <p id="ai-error-msg" class="text-gray-400 text-sm mb-6"></p>
-                        <button onclick="startSummary()"
-                            class="text-tossBlue font-bold hover:underline">
+                    <div id="ai-error" class="hidden flex flex-col items-center justify-center min-h-80 text-center">
+                        <span class="text-4xl mb-3">⚠️</span>
+                        <p class="text-gray-700 font-bold mb-1">AI 요약 중 오류가 발생했습니다</p>
+                        <p id="ai-error-msg" class="text-gray-400 text-xs mb-5 max-w-md"></p>
+                        <button onclick="startSummary(false)" class="px-5 py-2.5 bg-tossBlue text-white text-sm font-bold rounded-xl">
                             다시 시도하기
                         </button>
                     </div>
                 </div>
             </div>
-        </div>
+        </section>
+
+        <!-- ══════════════════════════════════════════
+             화면 3: 내 스크랩 보관함
+        ══════════════════════════════════════════ -->
+        <section id="view-scraps" class="hidden fade-in">
+            <div class="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 mb-6 flex items-center justify-between">
+                <div>
+                    <h2 class="text-2xl font-extrabold">내 스크랩 보관함</h2>
+                    <p class="text-sm text-gray-500 mt-1">저장한 기사 URL과 AI 요약 리포트를 모아볼 수 있습니다.</p>
+                </div>
+                <span id="scrap-total-badge" class="px-3.5 py-1.5 rounded-xl bg-blue-50 text-tossBlue text-sm font-bold">0건</span>
+            </div>
+
+            <div id="scraps-list-area" class="space-y-4"></div>
+        </section>
+
+        <!-- ══════════════════════════════════════════
+             화면 4: 사용자별 RSS 키워드 설정
+        ══════════════════════════════════════════ -->
+        <section id="view-keywords" class="hidden fade-in">
+            <div class="bg-white rounded-3xl p-7 shadow-sm border border-gray-100 space-y-6">
+                <div>
+                    <h2 class="text-2xl font-extrabold">내 RSS 수집 키워드 설정</h2>
+                    <p class="text-sm text-gray-500 mt-1">계정별로 수집할 Google 뉴스 RSS 검색 키워드를 관리합니다.</p>
+                </div>
+
+                <!-- 정책 안내 배너 -->
+                <div class="bg-amber-50 border border-amber-200/80 rounded-2xl p-4 text-sm text-amber-900 flex items-start gap-3">
+                    <span class="text-lg">⏰</span>
+                    <div>
+                        <p class="font-bold">다음날 스케줄러부터 적용 정책</p>
+                        <p class="text-xs text-amber-800 mt-0.5 leading-relaxed">
+                            오늘 키워드를 추가하거나 변경하면 <strong>다음날 오전 <span id="kw-schedule-time">06:00</span>(KST)</strong> 기사 수집 스케줄러부터 반영됩니다.
+                            오늘 이미 수집된 기사 목록은 그대로 유지됩니다.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- 키워드 추가 입력 -->
+                <div class="flex gap-2">
+                    <input id="new-keyword-input" type="text" placeholder="추가할 키워드 입력 (예: 삼성전자, 엔비디아, 미국 금리)"
+                        class="flex-1 px-4 py-3 rounded-2xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-tossBlue"
+                        onkeydown="if(event.key==='Enter') addKeyword()" />
+                    <button onclick="addKeyword()" class="px-6 py-3 bg-tossBlue text-white font-bold text-sm rounded-2xl hover:bg-blue-600 transition whitespace-nowrap">
+                        키워드 추가
+                    </button>
+                </div>
+
+                <!-- 추천 키워드 -->
+                <div>
+                    <p class="text-xs font-bold text-gray-500 mb-2">추천 키워드 빠른 추가</p>
+                    <div class="flex flex-wrap gap-2">
+                        <button onclick="quickAddKeyword('삼성전자')" class="px-3 py-1.5 rounded-full bg-gray-100 hover:bg-blue-50 hover:text-tossBlue text-xs font-semibold transition">+ 삼성전자</button>
+                        <button onclick="quickAddKeyword('AI')" class="px-3 py-1.5 rounded-full bg-gray-100 hover:bg-blue-50 hover:text-tossBlue text-xs font-semibold transition">+ AI</button>
+                        <button onclick="quickAddKeyword('반도체')" class="px-3 py-1.5 rounded-full bg-gray-100 hover:bg-blue-50 hover:text-tossBlue text-xs font-semibold transition">+ 반도체</button>
+                        <button onclick="quickAddKeyword('금리')" class="px-3 py-1.5 rounded-full bg-gray-100 hover:bg-blue-50 hover:text-tossBlue text-xs font-semibold transition">+ 금리</button>
+                        <button onclick="quickAddKeyword('환율')" class="px-3 py-1.5 rounded-full bg-gray-100 hover:bg-blue-50 hover:text-tossBlue text-xs font-semibold transition">+ 환율</button>
+                        <button onclick="quickAddKeyword('미국증시')" class="px-3 py-1.5 rounded-full bg-gray-100 hover:bg-blue-50 hover:text-tossBlue text-xs font-semibold transition">+ 미국증시</button>
+                        <button onclick="quickAddKeyword('부동산')" class="px-3 py-1.5 rounded-full bg-gray-100 hover:bg-blue-50 hover:text-tossBlue text-xs font-semibold transition">+ 부동산</button>
+                        <button onclick="quickAddKeyword('클라우드')" class="px-3 py-1.5 rounded-full bg-gray-100 hover:bg-blue-50 hover:text-tossBlue text-xs font-semibold transition">+ 클라우드</button>
+                    </div>
+                </div>
+
+                <!-- 등록된 키워드 목록 -->
+                <div>
+                    <h3 class="text-sm font-bold text-gray-700 mb-3">등록된 내 키워드 목록</h3>
+                    <div id="keywords-list" class="space-y-2.5"></div>
+                </div>
+            </div>
+        </section>
 
     </main>
 
-    <!-- ── JavaScript ──────────────────────────────────────────── -->
     <script>
-        // ── 설정 ──────────────────────────────────────────────────
-        // 배포 시 EC2 퍼블릭 IP 또는 도메인으로 변경
-        const API_BASE = 'http://localhost:8000';
+        // ── API Base 자동 결정 ──────────────────────────────────────
+        // 1) ALB/EC2 동일 도메인에서 서빙될 때는 ''(relative path) 사용
+        // 2) 로컬 file:// 로 열었을 때는 http://localhost:8000 사용
+        // 3) S3+CloudFront 분리 배포 시 localStorage.setItem('finnews_api_base', 'http://<ALB-DNS>') 지원
+        const API_BASE = (() => {
+            const override = localStorage.getItem('finnews_api_base');
+            if (override) return override.replace(/\/$/, '');
+            if (window.location.protocol === 'file:') return 'http://localhost:8000';
+            return '';
+        })();
 
-        // ── 상태 ──────────────────────────────────────────────────
-        let currentArticle = null;  // 상세 화면에서 선택된 기사
+        // ── 전역 상태 ──────────────────────────────────────────────
+        let authMode = 'login';
+        let authToken = localStorage.getItem('finnews_token') || '';
+        let currentUser = null;
+        let currentTab = 'news';
+        let previousTab = 'news';
+        let selectedFilterKeyword = '';
+        let currentNewsList = [];
+        let currentArticle = null;
+        let currentSummary = null;
 
-        // ── 화면 전환 ─────────────────────────────────────────────
-        function showHome() {
-            document.getElementById('view-home').classList.remove('hidden');
-            document.getElementById('view-detail').classList.add('hidden');
+        // ── 공통 Fetch 헬퍼 ────────────────────────────────────────
+        async function apiFetch(path, options = {}) {
+            const headers = { ...(options.headers || {}) };
+            if (authToken) {
+                headers['Authorization'] = `Bearer ${authToken}`;
+            }
+            if (options.body && !headers['Content-Type']) {
+                headers['Content-Type'] = 'application/json';
+            }
+
+            const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+            if (res.status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/register')) {
+                logout(true);
+                throw new Error('세션이 만료되었습니다. 다시 로그인해주세요.');
+            }
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.detail || `요청 실패 (HTTP ${res.status})`);
+            }
+            return data;
+        }
+
+        function showToast(msg) {
+            const el = document.getElementById('toast');
+            el.textContent = msg;
+            el.classList.remove('hidden');
+            clearTimeout(window._toastTimer);
+            window._toastTimer = setTimeout(() => el.classList.add('hidden'), 3000);
+        }
+
+        // ── 인증 처리 ──────────────────────────────────────────────
+        function setAuthMode(mode) {
+            authMode = mode;
+            const isReg = mode === 'register';
+            document.getElementById('auth-tab-login').className =
+                `py-2 rounded-xl text-sm font-bold transition ${!isReg ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'}`;
+            document.getElementById('auth-tab-register').className =
+                `py-2 rounded-xl text-sm font-bold transition ${isReg ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'}`;
+            document.getElementById('auth-displayname-group').classList.toggle('hidden', !isReg);
+            document.getElementById('auth-keywords-group').classList.toggle('hidden', !isReg);
+            document.getElementById('auth-submit-btn').textContent = isReg ? '계정 생성 및 시작하기' : '로그인';
+            document.getElementById('auth-error').classList.add('hidden');
+        }
+
+        async function submitAuth(event) {
+            event.preventDefault();
+            const username = document.getElementById('auth-username').value.trim();
+            const password = document.getElementById('auth-password').value;
+            const errEl = document.getElementById('auth-error');
+            errEl.classList.add('hidden');
+
+            try {
+                let data;
+                if (authMode === 'register') {
+                    const displayName = document.getElementById('auth-displayname').value.trim();
+                    const rawKw = document.getElementById('auth-keywords').value;
+                    const keywords = rawKw.split(',').map(s => s.trim()).filter(Boolean);
+                    data = await apiFetch('/auth/register', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            username,
+                            password,
+                            display_name: displayName || null,
+                            keywords,
+                        }),
+                    });
+                    showToast('회원가입이 완료되었습니다!');
+                } else {
+                    data = await apiFetch('/auth/login', {
+                        method: 'POST',
+                        body: JSON.stringify({ username, password }),
+                    });
+                }
+
+                authToken = data.access_token;
+                localStorage.setItem('finnews_token', authToken);
+                currentUser = data.user;
+                onAuthenticated();
+            } catch (err) {
+                errEl.textContent = err.message;
+                errEl.classList.remove('hidden');
+            }
+        }
+
+        function logout(silent = false) {
+            authToken = '';
+            currentUser = null;
+            localStorage.removeItem('finnews_token');
+            document.getElementById('nav-tabs').classList.add('hidden');
+            document.getElementById('mobile-tabs').classList.add('hidden');
+            document.getElementById('nav-user-area').classList.add('hidden');
+            document.getElementById('nav-user-area').classList.remove('flex');
+            hideAllViews();
+            document.getElementById('view-auth').classList.remove('hidden');
+            if (!silent) showToast('로그아웃되었습니다.');
+        }
+
+        async function checkSession() {
+            if (!authToken) {
+                logout(true);
+                return;
+            }
+            try {
+                const me = await apiFetch('/auth/me');
+                currentUser = me.user;
+                document.getElementById('nav-scrap-count').textContent = me.scrap_count ?? 0;
+                onAuthenticated();
+            } catch {
+                logout(true);
+            }
+        }
+
+        function onAuthenticated() {
+            document.getElementById('nav-username').textContent = currentUser.display_name || currentUser.username;
+            document.getElementById('nav-tabs').classList.remove('hidden');
+            document.getElementById('mobile-tabs').classList.remove('hidden');
+            document.getElementById('nav-user-area').classList.remove('hidden');
+            document.getElementById('nav-user-area').classList.add('flex');
+            switchTab('news');
+        }
+
+        // ── 탭 / 화면 전환 ─────────────────────────────────────────
+        function hideAllViews() {
+            ['view-auth', 'view-news', 'view-detail', 'view-scraps', 'view-keywords'].forEach(id => {
+                document.getElementById(id).classList.add('hidden');
+            });
+        }
+
+        function switchTab(tab) {
+            if (!authToken) return;
+            currentTab = tab;
+            hideAllViews();
+            document.getElementById(`view-${tab}`).classList.remove('hidden');
+
+            ['news', 'scraps', 'keywords'].forEach(t => {
+                const btn = document.getElementById(`tab-btn-${t}`);
+                if (!btn) return;
+                if (t === tab) {
+                    btn.className = 'px-3.5 py-2 rounded-xl text-sm font-bold bg-blue-50 text-tossBlue transition flex items-center gap-1.5';
+                } else {
+                    btn.className = 'px-3.5 py-2 rounded-xl text-sm font-semibold text-gray-600 hover:bg-gray-100 transition flex items-center gap-1.5';
+                }
+            });
+
+            if (tab === 'news') loadNews();
+            if (tab === 'scraps') loadScraps();
+            if (tab === 'keywords') loadKeywords();
             window.scrollTo(0, 0);
         }
 
-        function showDetail(article) {
-            currentArticle = article;
+        // ── 뉴스 피드 로드 & 필터 ──────────────────────────────────
+        async function loadNews() {
+            const area = document.getElementById('news-results-area');
+            const searchTerm = document.getElementById('news-search-input').value.trim();
+            const dateSelect = document.getElementById('news-date-select');
+            const chosenDate = dateSelect.value;
 
-            // 기사 정보 채우기
-            document.getElementById('detail-keyword').textContent  = article.keyword || '경제';
-            document.getElementById('detail-title').textContent    = article.title;
-            document.getElementById('detail-meta').textContent     = `${article.source} · ${formatDate(article.published)}`;
-            document.getElementById('detail-link').href            = article.link;
+            area.innerHTML = `<div class="flex justify-center py-16"><div class="spinner"></div></div>`;
 
-            // AI 패널 초기화
-            resetAiPanel();
+            try {
+                const params = new URLSearchParams({ limit: '50' });
+                const queryKeyword = searchTerm || selectedFilterKeyword;
+                if (queryKeyword) params.set('keyword', queryKeyword);
+                if (chosenDate) params.set('target_date', chosenDate);
 
-            document.getElementById('view-home').classList.add('hidden');
+                const data = await apiFetch(`/news?${params.toString()}`);
+
+                // 날짜 셀렉트 갱신
+                const dates = data.available_dates.length ? data.available_dates : [data.collected_date];
+                dateSelect.innerHTML = dates.map(d =>
+                    `<option value="${d}" ${d === data.collected_date ? 'selected' : ''}>${d}</option>`
+                ).join('');
+                document.getElementById('news-date-badge').textContent = `수집일 ${data.collected_date}`;
+
+                // 활성 / 대기 키워드 표시
+                const summaryEl = document.getElementById('news-keyword-summary');
+                const activePills = (data.active_keywords || []).map(k =>
+                    `<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold">${escHtml(k)}</span>`
+                ).join('');
+                const pendingPills = (data.pending_keywords || []).map(k =>
+                    `<span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 font-semibold">⏳ ${escHtml(k)} (내일 적용)</span>`
+                ).join('');
+                summaryEl.innerHTML = (activePills || '<span class="text-gray-400">오늘 적용 키워드 없음</span>') + pendingPills;
+
+                // 필터 칩 렌더링
+                const allKeywords = Array.from(new Set([...(data.active_keywords || []), ...(data.news || []).map(a => a.keyword).filter(Boolean)]));
+                const chipArea = document.getElementById('news-filter-chips');
+                chipArea.innerHTML = [
+                    `<button onclick="selectFilterChip('')" class="px-3 py-1 rounded-full text-xs font-bold transition ${selectedFilterKeyword === '' ? 'bg-tossBlue text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}">전체</button>`,
+                    ...allKeywords.map(kw =>
+                        `<button onclick="selectFilterChip('${escJs(kw)}')" class="px-3 py-1 rounded-full text-xs font-bold transition ${selectedFilterKeyword === kw ? 'bg-tossBlue text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}">#${escHtml(kw)}</button>`
+                    ),
+                ].join('');
+
+                currentNewsList = data.news || [];
+                renderNewsList(data);
+            } catch (err) {
+                area.innerHTML = `
+                    <div class="bg-white rounded-3xl p-12 text-center border border-gray-100">
+                        <span class="text-4xl block mb-3">⚠️</span>
+                        <p class="font-bold text-gray-700">뉴스를 불러오지 못했습니다</p>
+                        <p class="text-xs text-gray-400 mt-1">${escHtml(err.message)}</p>
+                    </div>`;
+            }
+        }
+
+        function selectFilterChip(kw) {
+            selectedFilterKeyword = kw;
+            document.getElementById('news-search-input').value = '';
+            loadNews();
+        }
+
+        function renderNewsList(data) {
+            const area = document.getElementById('news-results-area');
+            if (!data.news || data.news.length === 0) {
+                area.innerHTML = `
+                    <div class="bg-white rounded-3xl p-12 text-center border border-gray-100">
+                        <span class="text-4xl block mb-3">📰</span>
+                        <p class="font-bold text-gray-800 mb-1">수집된 기사가 아직 없습니다</p>
+                        <p class="text-xs text-gray-500 mb-5 leading-relaxed">
+                            등록한 RSS 키워드는 다음날 오전 06:00(KST) 스케줄러에서 자동 수집됩니다.<br>
+                            바로 테스트해보려면 상단의 <strong>'지금 즉시 수집(테스트)'</strong> 버튼을 눌러보세요.
+                        </p>
+                        <button onclick="switchTab('keywords')" class="px-4 py-2 rounded-xl bg-blue-50 text-tossBlue text-xs font-bold hover:bg-blue-100 transition">
+                            내 키워드 확인하기 →
+                        </button>
+                    </div>`;
+                return;
+            }
+
+            const cards = data.news.map((article, idx) => `
+                <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 hover:shadow-md transition flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div class="flex-1 min-w-0 cursor-pointer" onclick="openArticleDetail(${idx}, 'news')">
+                        <div class="flex flex-wrap items-center gap-1.5 mb-2">
+                            <span class="px-2.5 py-0.5 bg-blue-50 text-tossBlue text-xs font-bold rounded-lg">${escHtml(article.keyword || '뉴스')}</span>
+                            ${article.has_summary ? '<span class="px-2 py-0.5 bg-purple-50 text-purple-600 text-[11px] font-bold rounded-lg">✨ AI 요약됨</span>' : ''}
+                            <span class="text-xs text-gray-400">${escHtml(article.source)} · ${formatDate(article.published)}</span>
+                        </div>
+                        <h3 class="font-bold text-gray-900 leading-snug hover:text-tossBlue transition">${escHtml(article.title)}</h3>
+                    </div>
+
+                    <div class="flex items-center gap-2 flex-shrink-0">
+                        <button onclick="toggleCardScrap(${idx})"
+                            class="px-3.5 py-2 rounded-xl text-xs font-bold transition ${article.is_scrapped ? 'bg-amber-100 text-amber-800 hover:bg-amber-200' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}">
+                            ${article.is_scrapped ? '🔖 스크랩됨' : '🔖 스크랩'}
+                        </button>
+                        <button onclick="openArticleDetail(${idx}, 'news')"
+                            class="px-3.5 py-2 rounded-xl bg-tossBlue text-white text-xs font-bold hover:bg-blue-600 transition">
+                            AI 요약 보기
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+
+            area.innerHTML = `
+                <p class="text-xs text-gray-500 font-semibold mb-3">총 <span class="text-tossBlue">${data.count}건</span>의 수집 기사</p>
+                <div class="space-y-3">${cards}</div>`;
+        }
+
+        async function collectNowForTest() {
+            const btn = document.getElementById('collect-now-btn');
+            btn.disabled = true;
+            btn.innerHTML = `<span class="spinner" style="width:14px;height:14px;border-width:2px;"></span><span>수집 중...</span>`;
+            try {
+                const res = await apiFetch('/news/collect-now?include_pending=true', { method: 'POST' });
+                showToast(`수집 완료: 키워드 ${res.keywords_count}개, 기사 ${res.articles_collected}건`);
+                await loadNews();
+            } catch (err) {
+                showToast(`수집 실패: ${err.message}`);
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = `<span>⚡</span><span>지금 즉시 수집(테스트)</span>`;
+            }
+        }
+
+        async function toggleCardScrap(idx) {
+            const article = currentNewsList[idx];
+            if (!article) return;
+
+            try {
+                if (article.is_scrapped && article.scrap_id) {
+                    await apiFetch(`/scraps/${article.scrap_id}`, { method: 'DELETE' });
+                    article.is_scrapped = false;
+                    article.scrap_id = null;
+                    showToast('스크랩이 해제되었습니다.');
+                } else {
+                    const res = await apiFetch('/scraps', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            article_url: article.link,
+                            title: article.title,
+                            source: article.source,
+                            published: article.published,
+                            keyword: article.keyword || '',
+                        }),
+                    });
+                    article.is_scrapped = true;
+                    article.scrap_id = res.id;
+                    showToast('스크랩 보관함에 저장되었습니다.');
+                }
+                await refreshScrapCountBadge();
+                renderNewsList({ count: currentNewsList.length, news: currentNewsList });
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        // ── 상세 & AI 요약 화면 ────────────────────────────────────
+        function openArticleDetail(idx, fromTab, preloadedSummary = null) {
+            const article = currentNewsList[idx];
+            if (!article) return;
+
+            previousTab = fromTab || 'news';
+            currentArticle = { ...article };
+            currentSummary = preloadedSummary;
+
+            document.getElementById('detail-keyword').textContent = article.keyword || '뉴스';
+            document.getElementById('detail-title').textContent = article.title;
+            document.getElementById('detail-meta').textContent = `${article.source} · ${formatDate(article.published)}`;
+            document.getElementById('detail-url-text').textContent = article.link;
+            document.getElementById('detail-link').href = article.link;
+            document.getElementById('detail-scrap-memo').value = article.memo || '';
+
+            updateDetailScrapButton();
+
+            hideAllViews();
             document.getElementById('view-detail').classList.remove('hidden');
+
+            if (preloadedSummary) {
+                renderSummaryResult(preloadedSummary);
+            } else {
+                resetAiPanel();
+                if (article.has_summary) {
+                    // 캐시된 요약이 이미 있으면 자동 로드
+                    startSummary(false);
+                }
+            }
             window.scrollTo(0, 0);
+        }
+
+        function backFromDetail() {
+            switchTab(previousTab || 'news');
+        }
+
+        function updateDetailScrapButton() {
+            const btn = document.getElementById('detail-scrap-btn');
+            const text = document.getElementById('detail-scrap-btn-text');
+            if (currentArticle && currentArticle.is_scrapped) {
+                btn.className = 'w-full py-3.5 rounded-2xl font-bold text-sm transition flex items-center justify-center gap-2 bg-amber-100 text-amber-900 hover:bg-amber-200';
+                text.textContent = '스크랩 저장됨 (클릭 시 해제)';
+            } else {
+                btn.className = 'w-full py-3.5 rounded-2xl font-bold text-sm transition flex items-center justify-center gap-2 bg-gray-900 text-white hover:bg-gray-800';
+                text.textContent = '이 기사 스크랩 등록';
+            }
+        }
+
+        async function toggleDetailScrap() {
+            if (!currentArticle) return;
+            try {
+                if (currentArticle.is_scrapped && currentArticle.scrap_id) {
+                    await apiFetch(`/scraps/${currentArticle.scrap_id}`, { method: 'DELETE' });
+                    currentArticle.is_scrapped = false;
+                    currentArticle.scrap_id = null;
+                    showToast('스크랩이 삭제되었습니다.');
+                } else {
+                    const memo = document.getElementById('detail-scrap-memo').value.trim();
+                    const res = await apiFetch('/scraps', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            article_url: currentArticle.link,
+                            title: currentArticle.title,
+                            source: currentArticle.source,
+                            published: currentArticle.published,
+                            keyword: currentArticle.keyword || '',
+                            memo,
+                        }),
+                    });
+                    currentArticle.is_scrapped = true;
+                    currentArticle.scrap_id = res.id;
+                    showToast('스크랩에 저장되었습니다.');
+                }
+                updateDetailScrapButton();
+                await refreshScrapCountBadge();
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        async function saveScrapFromSummary() {
+            if (!currentArticle) return;
+            const memo = document.getElementById('detail-scrap-memo').value.trim();
+            try {
+                const res = await apiFetch('/scraps', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        article_url: currentArticle.link,
+                        title: currentArticle.title,
+                        source: currentArticle.source,
+                        published: currentArticle.published,
+                        keyword: currentArticle.keyword || '',
+                        memo,
+                    }),
+                });
+                currentArticle.is_scrapped = true;
+                currentArticle.scrap_id = res.id;
+                updateDetailScrapButton();
+                await refreshScrapCountBadge();
+                showToast('AI 요약과 함께 스크랩 보관함에 저장되었습니다!');
+            } catch (err) {
+                showToast(err.message);
+            }
         }
 
         function resetAiPanel() {
@@ -217,124 +838,26 @@
             document.getElementById('ai-error').classList.add('hidden');
         }
 
-        // ── 검색 ──────────────────────────────────────────────────
-        function quickSearch(keyword) {
-            document.getElementById('search-input').value = keyword;
-            searchNews();
-        }
-
-        async function searchNews() {
-            const keyword = document.getElementById('search-input').value.trim();
-            const area    = document.getElementById('results-area');
-
-            area.innerHTML = `
-                <div class="flex justify-center py-16">
-                    <div class="spinner"></div>
-                </div>`;
-
-            try {
-                const url = keyword
-                    ? `${API_BASE}/news?keyword=${encodeURIComponent(keyword)}&limit=30`
-                    : `${API_BASE}/news?limit=30`;
-
-                const res  = await fetch(url);
-                if (!res.ok) throw new Error(`서버 오류: ${res.status}`);
-                const data = await res.json();
-
-                renderResults(data, keyword);
-            } catch (err) {
-                area.innerHTML = `
-                    <div class="text-center py-16">
-                        <span class="text-4xl mb-4 block">⚠️</span>
-                        <p class="text-gray-600 font-medium">데이터를 불러오지 못했습니다.</p>
-                        <p class="text-gray-400 text-sm mt-1">${err.message}</p>
-                    </div>`;
-            }
-        }
-
-        function renderResults(data, keyword) {
-            const area = document.getElementById('results-area');
-
-            if (data.count === 0) {
-                area.innerHTML = `
-                    <div class="text-center py-16">
-                        <span class="text-4xl mb-4 block">🔍</span>
-                        <p class="text-gray-600 font-medium">'${keyword}'에 해당하는 기사가 없습니다.</p>
-                        <p class="text-gray-400 text-sm mt-1">다른 키워드로 검색하거나 빠른 검색 태그를 사용해보세요.</p>
-                    </div>`;
-                return;
-            }
-
-            const label = keyword
-                ? `<span class="font-bold text-gray-900">'${keyword}'</span> 검색 결과 <span class="text-tossBlue font-bold">${data.count}건</span>`
-                : `최신 뉴스 <span class="text-tossBlue font-bold">${data.count}건</span>`;
-
-            const cards = data.news.map((article, i) => `
-                <div onclick='openArticle(${i})' data-idx="${i}"
-                    class="bg-white p-5 rounded-2xl shadow-sm hover:shadow-md transition cursor-pointer fade-in flex justify-between items-start gap-4 hover:-translate-y-0.5 transform">
-                    <div class="flex-1 min-w-0">
-                        <span class="inline-block px-2.5 py-1 bg-gray-100 text-gray-600 text-xs font-bold rounded-lg mb-2">
-                            ${article.keyword || '경제'}
-                        </span>
-                        <p class="font-semibold text-gray-900 leading-snug mb-1 line-clamp-2">${escHtml(article.title)}</p>
-                        <p class="text-gray-400 text-sm">${escHtml(article.source)} · ${formatDate(article.published)}</p>
-                    </div>
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-300 flex-shrink-0 mt-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
-                    </svg>
-                </div>
-            `).join('');
-
-            // 결과를 window에 저장 (openArticle에서 참조)
-            window._searchResults = data.news;
-
-            area.innerHTML = `
-                <p class="text-gray-500 text-sm mb-4">${label}</p>
-                <div class="space-y-3 fade-in">${cards}</div>`;
-        }
-
-        function openArticle(idx) {
-            const article = window._searchResults[idx];
-            if (article) showDetail(article);
-        }
-
-        // ── AI 요약 ───────────────────────────────────────────────
-        async function startSummary() {
+        async function startSummary(forceRefresh = false) {
             if (!currentArticle) return;
-
-            // 로딩 상태
             document.getElementById('ai-initial').classList.add('hidden');
             document.getElementById('ai-loading').classList.remove('hidden');
             document.getElementById('ai-result').classList.add('hidden');
             document.getElementById('ai-error').classList.add('hidden');
 
             try {
-                const res = await fetch(`${API_BASE}/summarize`, {
-                    method:  'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                const summary = await apiFetch('/summarize', {
+                    method: 'POST',
                     body: JSON.stringify({
-                        title:     currentArticle.title,
-                        link:      currentArticle.link,
-                        source:    currentArticle.source,
+                        title: currentArticle.title,
+                        link: currentArticle.link,
+                        source: currentArticle.source,
                         published: currentArticle.published,
+                        force_refresh: forceRefresh,
                     }),
                 });
-
-                if (!res.ok) {
-                    const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
-                    throw new Error(err.detail || `HTTP ${res.status}`);
-                }
-
-                const summary = await res.json();
-
-                // 결과 채우기
-                document.getElementById('summary-what').textContent = summary.what;
-                document.getElementById('summary-why').textContent  = summary.why;
-                document.getElementById('summary-next').textContent = summary.next;
-
-                document.getElementById('ai-loading').classList.add('hidden');
-                document.getElementById('ai-result').classList.remove('hidden');
-
+                currentSummary = summary;
+                renderSummaryResult(summary);
             } catch (err) {
                 document.getElementById('ai-loading').classList.add('hidden');
                 document.getElementById('ai-error').classList.remove('hidden');
@@ -342,34 +865,253 @@
             }
         }
 
-        // ── 유틸리티 ──────────────────────────────────────────────
-        function formatDate(dateStr) {
-            if (!dateStr) return '';
+        function renderSummaryResult(summary) {
+            document.getElementById('ai-initial').classList.add('hidden');
+            document.getElementById('ai-loading').classList.add('hidden');
+            document.getElementById('ai-error').classList.add('hidden');
+            document.getElementById('ai-result').classList.remove('hidden');
+
+            document.getElementById('summary-oneline').textContent = summary.one_line || summary.what;
+            document.getElementById('summary-what').textContent = summary.what || '';
+            document.getElementById('summary-why').textContent = summary.why || '';
+            document.getElementById('summary-next').textContent = summary.next || '';
+
+            const sentimentEl = document.getElementById('summary-sentiment');
+            const sentiment = summary.sentiment || '중립';
+            sentimentEl.textContent = sentiment;
+            if (sentiment === '긍정') {
+                sentimentEl.className = 'text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700';
+            } else if (sentiment === '부정') {
+                sentimentEl.className = 'text-xs font-bold px-2.5 py-1 rounded-full bg-rose-50 text-rose-700';
+            } else {
+                sentimentEl.className = 'text-xs font-bold px-2.5 py-1 rounded-full bg-gray-100 text-gray-600';
+            }
+
+            const meta = summary.meta || {};
+            const basisLabel = meta.basis === 'article_body' ? '원문 기반' : '제목·메타 기반';
+            const cacheLabel = meta.cache_hit ? 'DB 캐시 히트' : `${meta.latency_ms || 0}ms · ${(meta.prompt_tokens || 0) + (meta.completion_tokens || 0)} tok`;
+            document.getElementById('summary-meta-badge').textContent = `${meta.model || 'LLM'} · ${basisLabel} · ${cacheLabel}`;
+
+            const kpList = document.getElementById('summary-keypoints');
+            const points = summary.key_points && summary.key_points.length ? summary.key_points : ['핵심 포인트가 제공되지 않았습니다.'];
+            kpList.innerHTML = points.map(p => `<li class="flex items-start gap-2"><span class="text-tossBlue font-bold">•</span><span>${escHtml(p)}</span></li>`).join('');
+
+            const tagsEl = document.getElementById('summary-tags');
+            tagsEl.innerHTML = (summary.tags || []).map(t =>
+                `<span class="px-2.5 py-1 rounded-lg bg-gray-100 text-gray-600 text-xs font-semibold">#${escHtml(t)}</span>`
+            ).join('');
+        }
+
+        // ── 내 스크랩 보관함 ───────────────────────────────────────
+        async function refreshScrapCountBadge() {
             try {
-                const d = new Date(dateStr);
-                const now = new Date();
-                const diffMs = now - d;
-                const diffH  = Math.floor(diffMs / 3600000);
-                const diffM  = Math.floor(diffMs / 60000);
-                if (diffM < 1)  return '방금 전';
-                if (diffM < 60) return `${diffM}분 전`;
-                if (diffH < 24) return `${diffH}시간 전`;
-                return `${d.getMonth()+1}월 ${d.getDate()}일`;
-            } catch {
-                return dateStr;
+                const me = await apiFetch('/auth/me');
+                document.getElementById('nav-scrap-count').textContent = me.scrap_count ?? 0;
+            } catch {}
+        }
+
+        async function loadScraps() {
+            const area = document.getElementById('scraps-list-area');
+            area.innerHTML = `<div class="flex justify-center py-16"><div class="spinner"></div></div>`;
+
+            try {
+                const data = await apiFetch('/scraps');
+                document.getElementById('scrap-total-badge').textContent = `${data.count}건`;
+                document.getElementById('nav-scrap-count').textContent = data.count;
+
+                if (data.count === 0) {
+                    area.innerHTML = `
+                        <div class="bg-white rounded-3xl p-12 text-center border border-gray-100">
+                            <span class="text-4xl block mb-3">🔖</span>
+                            <p class="font-bold text-gray-700">저장된 스크랩이 없습니다</p>
+                            <p class="text-xs text-gray-400 mt-1 mb-5">오늘의 뉴스에서 관심 기사를 스크랩해보세요.</p>
+                            <button onclick="switchTab('news')" class="px-5 py-2.5 bg-tossBlue text-white text-xs font-bold rounded-xl">
+                                뉴스 보러가기
+                            </button>
+                        </div>`;
+                    return;
+                }
+
+                window._scrapsData = data.scraps;
+                area.innerHTML = data.scraps.map((s, idx) => `
+                    <div class="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 space-y-4">
+                        <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                            <div class="space-y-1.5">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    ${s.keyword ? `<span class="px-2.5 py-0.5 rounded-lg bg-blue-50 text-tossBlue text-xs font-bold">${escHtml(s.keyword)}</span>` : ''}
+                                    <span class="text-xs text-gray-400">${escHtml(s.source)} · 저장일 ${formatDate(s.created_at)}</span>
+                                    ${s.summary ? '<span class="px-2 py-0.5 rounded-lg bg-purple-50 text-purple-600 text-[11px] font-bold">✨ AI 요약 저장됨</span>' : ''}
+                                </div>
+                                <h3 class="text-lg font-bold text-gray-900">${escHtml(s.title)}</h3>
+                            </div>
+
+                            <div class="flex items-center gap-2 flex-shrink-0">
+                                <button onclick="openScrapDetail(${idx})" class="px-3.5 py-2 rounded-xl bg-tossBlue text-white text-xs font-bold hover:bg-blue-600 transition">
+                                    ${s.summary ? 'AI 요약 보기' : 'AI 요약 생성'}
+                                </button>
+                                <button onclick="removeScrap(${s.id})" class="px-3.5 py-2 rounded-xl bg-gray-100 text-gray-600 text-xs font-bold hover:bg-rose-50 hover:text-rose-600 transition">
+                                    삭제
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="bg-gray-50 rounded-2xl p-3 flex items-center justify-between gap-3 text-xs">
+                            <a href="${escHtml(s.article_url)}" target="_blank" rel="noopener noreferrer" class="text-tossBlue hover:underline truncate">
+                                ${escHtml(s.article_url)}
+                            </a>
+                            <button onclick="copyText('${escJs(s.article_url)}')" class="px-2.5 py-1 bg-white border border-gray-200 rounded-lg font-semibold text-gray-600 hover:bg-gray-100 flex-shrink-0">
+                                URL 복사
+                            </button>
+                        </div>
+
+                        ${s.memo ? `<p class="text-xs text-gray-600 bg-amber-50/70 px-3.5 py-2.5 rounded-xl">📝 <strong>메모:</strong> ${escHtml(s.memo)}</p>` : ''}
+
+                        ${s.summary ? `
+                            <div class="border border-blue-100 bg-blue-50/40 rounded-2xl p-4 space-y-1.5">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-xs font-bold text-tossBlue">💡 AI 요약 미리보기</span>
+                                    <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white text-gray-600">${escHtml(s.summary.sentiment)}</span>
+                                </div>
+                                <p class="text-sm font-semibold text-gray-800">${escHtml(s.summary.one_line || s.summary.what)}</p>
+                            </div>
+                        ` : ''}
+                    </div>
+                `).join('');
+            } catch (err) {
+                area.innerHTML = `<div class="bg-white rounded-3xl p-10 text-center text-sm text-rose-600">${escHtml(err.message)}</div>`;
             }
         }
 
+        function openScrapDetail(idx) {
+            const s = window._scrapsData[idx];
+            if (!s) return;
+            currentNewsList = [{
+                title: s.title,
+                link: s.article_url,
+                source: s.source,
+                published: s.published,
+                keyword: s.keyword,
+                memo: s.memo,
+                is_scrapped: true,
+                scrap_id: s.id,
+                has_summary: Boolean(s.summary),
+            }];
+            openArticleDetail(0, 'scraps', s.summary || null);
+        }
+
+        async function removeScrap(scrapId) {
+            try {
+                await apiFetch(`/scraps/${scrapId}`, { method: 'DELETE' });
+                showToast('스크랩이 삭제되었습니다.');
+                await loadScraps();
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        // ── 키워드 관리 ────────────────────────────────────────────
+        async function loadKeywords() {
+            const listEl = document.getElementById('keywords-list');
+            listEl.innerHTML = `<div class="flex justify-center py-8"><div class="spinner"></div></div>`;
+
+            try {
+                const data = await apiFetch('/keywords');
+                document.getElementById('kw-schedule-time').textContent = data.schedule_time_kst || '06:00';
+
+                if (!data.keywords || data.keywords.length === 0) {
+                    listEl.innerHTML = `<p class="text-sm text-gray-400 py-6 text-center">등록된 키워드가 없습니다. 위에서 키워드를 추가해주세요.</p>`;
+                    return;
+                }
+
+                listEl.innerHTML = data.keywords.map(k => {
+                    const isActive = k.status === 'active_today';
+                    const badge = isActive
+                        ? `<span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-bold">오늘 수집 적용 중 (${k.effective_from}~)</span>`
+                        : `<span class="px-2.5 py-1 rounded-lg bg-blue-50 text-tossBlue text-xs font-bold">내일(${k.effective_from}) 스케줄러부터 적용</span>`;
+
+                    return `
+                        <div class="flex items-center justify-between gap-3 p-4 rounded-2xl bg-gray-50 border border-gray-100">
+                            <div class="flex flex-wrap items-center gap-2.5">
+                                <span class="font-bold text-gray-900">#${escHtml(k.keyword)}</span>
+                                ${badge}
+                            </div>
+                            <button onclick="deleteKeyword(${k.id})" class="px-3 py-1.5 rounded-xl bg-white border border-gray-200 text-xs font-bold text-gray-500 hover:text-rose-600 hover:border-rose-200 transition">
+                                삭제
+                            </button>
+                        </div>`;
+                }).join('');
+            } catch (err) {
+                listEl.innerHTML = `<p class="text-sm text-rose-500">${escHtml(err.message)}</p>`;
+            }
+        }
+
+        async function addKeyword() {
+            const input = document.getElementById('new-keyword-input');
+            const kw = input.value.trim();
+            if (!kw) return;
+            await createKeyword(kw);
+            input.value = '';
+        }
+
+        async function quickAddKeyword(kw) {
+            await createKeyword(kw);
+        }
+
+        async function createKeyword(kw) {
+            try {
+                const res = await apiFetch('/keywords', {
+                    method: 'POST',
+                    body: JSON.stringify({ keyword: kw }),
+                });
+                showToast(res.message || '키워드가 추가되었습니다.');
+                await loadKeywords();
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        async function deleteKeyword(keywordId) {
+            try {
+                const res = await apiFetch(`/keywords/${keywordId}`, { method: 'DELETE' });
+                showToast(res.message || '키워드가 삭제되었습니다.');
+                await loadKeywords();
+            } catch (err) {
+                showToast(err.message);
+            }
+        }
+
+        // ── 유틸리티 ───────────────────────────────────────────────
+        function copyText(text) {
+            navigator.clipboard?.writeText(text).then(() => showToast('URL이 복사되었습니다.'));
+        }
+
+        function formatDate(dateStr) {
+            if (!dateStr) return '';
+            const d = new Date(dateStr);
+            if (Number.isNaN(d.getTime())) return dateStr;
+            const diffMs = Date.now() - d.getTime();
+            const diffM = Math.floor(diffMs / 60000);
+            const diffH = Math.floor(diffMs / 3600000);
+            if (diffM >= 0 && diffM < 1) return '방금 전';
+            if (diffM >= 1 && diffM < 60) return `${diffM}분 전`;
+            if (diffH >= 1 && diffH < 24) return `${diffH}시간 전`;
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
+
         function escHtml(str) {
-            return String(str)
+            return String(str ?? '')
                 .replace(/&/g, '&amp;')
                 .replace(/</g, '&lt;')
                 .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;');
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
         }
 
-        // ── 초기 로드: 전체 최신 뉴스 표시 ──────────────────────
-        window.addEventListener('DOMContentLoaded', () => searchNews());
+        function escJs(str) {
+            return String(str ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        }
+
+        window.addEventListener('DOMContentLoaded', checkSession);
     </script>
 </body>
 </html>

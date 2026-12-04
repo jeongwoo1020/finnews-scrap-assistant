@@ -1,287 +1,839 @@
 """
 main.py
 ───────
-finnews-scrap-assistant FastAPI 백엔드 (v2.0)
+finnews-scrap-assistant FastAPI 백엔드 (v3.0)
 
-변경 사항 (v2.0):
-    - Redis 제거 → S3 + 서버 메모리 캐시로 전환
-    - 시작 시 S3에서 latest.json 로드, 이후 1시간마다 자동 갱신
-    - /news: 메모리 캐시에서 제목 텍스트 매칭으로 검색
-    - POST /summarize: LLM(OpenAI) 호출 → What/Why/Next 구조 요약
-    - 로그인/보관함/맞춤추천 제거
-
-엔드포인트:
-    GET  /health        - 헬스체크 (S3 연결 상태, 캐시 현황)
-    GET  /news          - 기사 목록 조회 (?keyword=삼성전자)
-    POST /summarize     - 기사 LLM 요약 (What/Why/Next)
+주요 기능:
+    1. 자체 회원가입 / 로그인 (users 테이블 + bcrypt + JWT)
+    2. 사용자별 일일 RSS 키워드 관리 (수정 시 다음날 06:00 KST 스케줄러부터 적용)
+    3. DB 기반 일일 RSS 수집 스케줄러 (APScheduler + Lambda 내부 연동 API)
+    4. 수집 뉴스 조회, URL 기반 기사 스크랩 보관함 (scraps 테이블)
+    5. LLM API(OpenAI) 구조화 요약 + DB 캐싱 + 메타데이터 제공
 """
 
-import asyncio
-import json
-import logging
-import os
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date
+import logging
+from pathlib import Path
 from typing import Optional
 
-import boto3
-from botocore.exceptions import ClientError
-from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from openai import AsyncOpenAI
-from pydantic import BaseModel
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import desc, text
+from sqlalchemy.orm import Session
 
-load_dotenv()
+from auth import create_access_token, get_current_user, hash_password, verify_password
+from config import (
+    COLLECT_HOUR_KST,
+    COLLECT_MINUTE_KST,
+    CORS_ORIGINS,
+    DEFAULT_STARTER_KEYWORDS,
+    ENABLE_SCHEDULER,
+    INTERNAL_API_TOKEN,
+    KST,
+    OPENAI_API_KEY,
+    OPENAI_MODEL,
+)
+from database import SessionLocal, get_db, init_db
+from models import (
+    Article,
+    ArticleSummary,
+    CollectionRun,
+    Scrap,
+    User,
+    UserArticle,
+    UserKeyword,
+    hash_url,
+)
+from services.llm_summarizer import serialize_summary, summarize_article
+from services.rss_collector import (
+    collect_news_for_date,
+    ingest_external_articles,
+    today_kst,
+    tomorrow_kst,
+)
 
-# ── 로거 ─────────────────────────────────────────────────────────
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# ── 환경변수 ─────────────────────────────────────────────────────
-S3_BUCKET_NAME = os.getenv("S3_BUCKET_NAME", "")
-AWS_REGION     = os.getenv("AWS_REGION", "ap-northeast-2")
-S3_KEY         = "news/latest.json"
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-
-CACHE_REFRESH_INTERVAL = 21600  # 6시간 (초)
-
-# ── 메모리 캐시 상태 ─────────────────────────────────────────────
-# Lambda가 S3에 기록한 latest.json을 FastAPI가 로드해서 메모리에 보관.
-# 요청마다 S3 왕복 없이 즉시 반환. EC2 재시작 시 S3에서 복구.
-_news_cache: list[dict] = []
-_cache_meta: dict = {"collected_at": None, "count": 0}
-_cache_lock = asyncio.Lock()
+_scheduler: Optional[AsyncIOScheduler] = None
 
 
-# ── S3 로드 ──────────────────────────────────────────────────────
-
-def _s3_client():
-    return boto3.client("s3", region_name=AWS_REGION)
-
-
-async def refresh_cache_from_s3() -> bool:
-    """
-    S3의 latest.json을 읽어 메모리 캐시를 갱신한다.
-    asyncio 이벤트 루프를 블로킹하지 않도록 run_in_executor 사용.
-    """
-    global _news_cache, _cache_meta
-
-    if not S3_BUCKET_NAME:
-        logger.warning("S3_BUCKET_NAME 미설정 — 캐시 갱신 건너뜀")
-        return False
-
-    def _fetch():
-        s3 = _s3_client()
-        resp = s3.get_object(Bucket=S3_BUCKET_NAME, Key=S3_KEY)
-        return json.loads(resp["Body"].read().decode("utf-8"))
-
+def _run_scheduled_collection() -> None:
+    """Daily scheduled job executed at COLLECT_HOUR_KST:COLLECT_MINUTE_KST."""
+    db = SessionLocal()
     try:
-        loop = asyncio.get_event_loop()
-        data = await loop.run_in_executor(None, _fetch)
+        result = collect_news_for_date(
+            db,
+            target_date=today_kst(),
+            triggered_by="scheduler",
+            include_pending=False,
+        )
+        logger.info("일일 스케줄러 수집 완료: %s", result)
+    except Exception as exc:
+        logger.error("일일 스케줄러 수집 실패: %s", exc, exc_info=True)
+    finally:
+        db.close()
 
-        async with _cache_lock:
-            _news_cache = data.get("articles", [])
-            _cache_meta = {
-                "collected_at": data.get("collected_at"),
-                "count": data.get("count", len(_news_cache)),
-            }
-
-        logger.info(f"✅ 캐시 갱신 완료: {len(_news_cache)}건 (수집 시각: {_cache_meta['collected_at']})")
-        return True
-
-    except ClientError as e:
-        code = e.response["Error"]["Code"]
-        if code == "NoSuchKey":
-            logger.warning("S3에 latest.json 없음 — Lambda가 아직 실행되지 않았을 수 있음")
-        else:
-            logger.error(f"S3 오류 ({code}): {e}")
-        return False
-    except Exception as e:
-        logger.error(f"캐시 갱신 실패: {e}", exc_info=True)
-        return False
-
-
-async def _periodic_refresh():
-    """1시간마다 캐시를 자동 갱신하는 백그라운드 태스크."""
-    while True:
-        await asyncio.sleep(CACHE_REFRESH_INTERVAL)
-        logger.info("⏰ 주기적 캐시 갱신 시작")
-        await refresh_cache_from_s3()
-
-
-# ── FastAPI 라이프사이클 ─────────────────────────────────────────
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 시작 시 S3에서 초기 로드
-    logger.info("🚀 서버 시작 — S3에서 초기 캐시 로드")
-    await refresh_cache_from_s3()
+    global _scheduler
+    init_db()
+    logger.info("DB 초기화 완료")
 
-    # 1시간마다 자동 갱신 태스크 시작
-    refresh_task = asyncio.create_task(_periodic_refresh())
+    if ENABLE_SCHEDULER:
+        _scheduler = AsyncIOScheduler(timezone=KST)
+        _scheduler.add_job(
+            _run_scheduled_collection,
+            trigger=CronTrigger(hour=COLLECT_HOUR_KST, minute=COLLECT_MINUTE_KST, timezone=KST),
+            id="daily_rss_collection",
+            replace_existing=True,
+        )
+        _scheduler.start()
+        logger.info(
+            "일일 RSS 수집 스케줄러 시작 (매일 %02d:%02d KST)",
+            COLLECT_HOUR_KST,
+            COLLECT_MINUTE_KST,
+        )
 
-    yield  # 서버 실행
+    yield
 
-    # 종료 시 태스크 정리
-    refresh_task.cancel()
-    try:
-        await refresh_task
-    except asyncio.CancelledError:
-        pass
+    if _scheduler and _scheduler.running:
+        _scheduler.shutdown(wait=False)
+        logger.info("일일 RSS 수집 스케줄러 종료")
 
 
-# ── 앱 초기화 ────────────────────────────────────────────────────
 app = FastAPI(
     title="finnews-scrap-assistant API",
-    description="Google 뉴스 RSS 기반 경제 뉴스 키워드 검색 + LLM 요약 서비스",
-    version="2.0.0",
+    description="사용자 맞춤형 RSS 키워드 수집 · 스크랩 · LLM 요약 서비스 (v3.0)",
+    version="3.0.0",
     lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],   # 배포 시 CloudFront 도메인으로 제한
+    allow_origins=CORS_ORIGINS or ["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# ── OpenAI 클라이언트 ─────────────────────────────────────────────
-openai_client = AsyncOpenAI(api_key=OPENAI_API_KEY) if OPENAI_API_KEY else None
+
+# ── Pydantic Schemas ─────────────────────────────────────────────
+
+class RegisterRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=50)
+    password: str = Field(..., min_length=4, max_length=128)
+    display_name: Optional[str] = Field(default=None, max_length=80)
+    keywords: Optional[list[str]] = None
 
 
-# ── 헬스체크 ─────────────────────────────────────────────────────
-@app.get("/health", tags=["System"])
-async def health_check():
-    """
-    서버 상태 및 캐시 현황을 반환한다.
-    배포 환경의 로드밸런서 / 모니터링 도구에서 활용.
-    """
-    return {
-        "status": "ok",
-        "cache": {
-            "count": len(_news_cache),
-            "collected_at": _cache_meta.get("collected_at"),
-        },
-        "s3_bucket": S3_BUCKET_NAME or "(미설정)",
-        "llm_ready": openai_client is not None,
-    }
+class LoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=50)
+    password: str = Field(..., min_length=1, max_length=128)
 
 
-# ── 캐시 수동 갱신 (관리용) ───────────────────────────────────────
-@app.post("/cache/refresh", tags=["System"])
-async def manual_refresh():
-    """S3에서 캐시를 즉시 수동 갱신한다. (관리자용)"""
-    success = await refresh_cache_from_s3()
-    if not success:
-        raise HTTPException(status_code=503, detail="S3 캐시 갱신 실패")
-    return {"status": "ok", "count": len(_news_cache)}
+class KeywordCreateRequest(BaseModel):
+    keyword: str = Field(..., min_length=1, max_length=100)
 
 
-# ── 뉴스 목록 조회 ───────────────────────────────────────────────
-@app.get("/news", tags=["News"])
-async def get_news(
-    keyword: Optional[str] = None,
-    limit: int = 50,
-):
-    """
-    메모리 캐시에서 뉴스를 검색한다.
+class KeywordBulkUpdateRequest(BaseModel):
+    keywords: list[str] = Field(default_factory=list)
 
-    keyword가 주어지면 기사 제목(title)에 keyword가 포함된 기사만 반환.
-    수집 카테고리(경제/주식 등)에 상관없이 제목 텍스트 전체를 탐색하므로
-    '삼성전자', '애플', '연준' 같은 구체적인 검색어도 동작한다.
-
-    keyword 미입력 시 전체 기사 반환.
-    """
-    async with _cache_lock:
-        articles = list(_news_cache)
-
-    if keyword:
-        articles = [
-            a for a in articles
-            if keyword.lower() in a.get("title", "").lower()
-        ]
-
-    # 발행일 기준 최신순 정렬
-    articles.sort(key=lambda x: x.get("published", ""), reverse=True)
-    articles = articles[:limit]
-
-    return {
-        "keyword": keyword,
-        "count": len(articles),
-        "news": articles,
-    }
-
-
-# ── LLM 요약 ─────────────────────────────────────────────────────
 
 class SummarizeRequest(BaseModel):
+    title: str = Field(..., min_length=1)
+    link: str = Field(..., min_length=1)
+    source: str = "Google News"
+    published: str = ""
+    force_refresh: bool = False
+
+
+class ScrapCreateRequest(BaseModel):
+    article_url: str = Field(..., min_length=1)
+    title: str = Field(..., min_length=1)
+    source: str = "Google News"
+    published: str = ""
+    keyword: str = ""
+    memo: str = ""
+
+
+class ExternalArticleItem(BaseModel):
     title: str
     link: str
-    source: str
-    published: str
-    # TODO: 향후 기사 본문 크롤링 후 아래 필드 추가 예정
-    # body: Optional[str] = None
+    source: str = "Google News"
+    published: str = ""
+    keyword: str
 
 
-class SummarizeResponse(BaseModel):
-    title: str
-    what: str   # 핵심 상황
-    why: str    # 발생 이유
-    next: str   # 시사점 / 전망
+class ExternalArticlesIngestRequest(BaseModel):
+    target_date: Optional[date] = None
+    articles: list[ExternalArticleItem] = Field(default_factory=list)
 
 
-@app.post("/summarize", response_model=SummarizeResponse, tags=["News"])
-async def summarize(req: SummarizeRequest):
-    """
-    기사 제목을 LLM에 전달하여 What / Why / Next 3단 구조 요약을 반환한다.
+# ── Helpers ──────────────────────────────────────────────────────
 
-    현재는 제목 + 출처 정보만으로 LLM에 요청한다.
-    TODO: 향후 기사 본문 크롤링 결과를 프롬프트에 추가하여 정확도 향상 예정.
-    """
-    if not openai_client:
+def _verify_internal_token(x_internal_token: Optional[str] = Header(default=None)) -> None:
+    if not INTERNAL_API_TOKEN:
         raise HTTPException(
-            status_code=503,
-            detail="OPENAI_API_KEY가 설정되지 않았습니다.",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="INTERNAL_API_TOKEN이 서버에 설정되지 않았습니다.",
+        )
+    if x_internal_token != INTERNAL_API_TOKEN:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="유효하지 않은 내부 호출 토큰입니다.",
         )
 
-    prompt = f"""당신은 경제·금융 전문 애널리스트입니다.
-아래 경제 뉴스 기사 정보를 바탕으로 핵심을 3단 구조로 분석해주세요.
-반드시 JSON 형식으로만 응답하세요.
 
-기사 제목: {req.title}
-출처: {req.source}
-발행일: {req.published}
+def _normalize_keywords(raw_keywords: list[str]) -> list[str]:
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for item in raw_keywords:
+        kw = item.strip()
+        if kw and kw not in seen:
+            seen.add(kw)
+            cleaned.append(kw[:100])
+    return cleaned
 
-응답 형식 (JSON):
-{{
-  "what": "핵심 상황을 1~2문장으로 설명",
-  "why": "이 사건/발표의 배경과 원인을 1~2문장으로 설명",
-  "next": "투자자/경제 주체 입장에서의 시사점과 전망을 1~2문장으로 설명"
-}}"""
 
+def _serialize_user(user: User) -> dict:
+    return {
+        "id": user.id,
+        "username": user.username,
+        "display_name": user.display_name or user.username,
+        "created_at": user.created_at.isoformat() if user.created_at else None,
+    }
+
+
+def _resolve_frontend_path() -> Optional[Path]:
+    candidates = [
+        Path("/app/frontend/index.html"),
+        Path(__file__).resolve().parent.parent / "index.html",
+    ]
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
+# ── Frontend & Health ────────────────────────────────────────────
+
+@app.get("/", include_in_schema=False)
+def serve_frontend():
+    frontend_file = _resolve_frontend_path()
+    if frontend_file:
+        return FileResponse(frontend_file)
+    return {"service": "finnews-scrap-assistant API", "version": "3.0.0", "docs": "/docs"}
+
+
+@app.get("/health", tags=["System"])
+def health_check(db: Session = Depends(get_db)):
+    """ALB Target Group 헬스체크 및 DB/스케줄러/LLM 상태 조회."""
+    db_ok = False
     try:
-        response = await openai_client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[{"role": "user", "content": prompt}],
-            response_format={"type": "json_object"},
-            temperature=0.3,
-            max_tokens=500,
+        db.execute(text("SELECT 1"))
+        db_ok = True
+    except Exception as exc:
+        logger.error("DB 헬스체크 실패: %s", exc)
+        raise HTTPException(status_code=503, detail="Database unavailable")
+
+    last_run = db.query(CollectionRun).order_by(desc(CollectionRun.id)).first()
+    return {
+        "status": "ok" if db_ok else "error",
+        "version": "3.0.0",
+        "database": "connected",
+        "today_kst": today_kst().isoformat(),
+        "scheduler": {
+            "enabled": ENABLE_SCHEDULER,
+            "daily_time_kst": f"{COLLECT_HOUR_KST:02d}:{COLLECT_MINUTE_KST:02d}",
+            "last_run": {
+                "run_date": last_run.run_date.isoformat(),
+                "triggered_by": last_run.triggered_by,
+                "status": last_run.status,
+                "articles_collected": last_run.articles_collected,
+                "message": last_run.message,
+            }
+            if last_run
+            else None,
+        },
+        "llm": {
+            "ready": bool(OPENAI_API_KEY),
+            "model": OPENAI_MODEL,
+        },
+    }
+
+
+# ── Auth Endpoints ───────────────────────────────────────────────
+
+@app.post("/auth/register", status_code=status.HTTP_201_CREATED, tags=["Auth"])
+def register(req: RegisterRequest, db: Session = Depends(get_db)):
+    username = req.username.strip()
+    if not username:
+        raise HTTPException(status_code=400, detail="아이디를 입력해주세요.")
+
+    exists = db.query(User).filter(User.username == username).first()
+    if exists:
+        raise HTTPException(status_code=409, detail="이미 사용 중인 아이디입니다.")
+
+    user = User(
+        username=username,
+        display_name=(req.display_name or "").strip() or username,
+        password_hash=hash_password(req.password),
+    )
+    db.add(user)
+    db.flush()
+
+    initial_keywords = _normalize_keywords(
+        req.keywords if req.keywords is not None else DEFAULT_STARTER_KEYWORDS
+    )
+    effective_date = tomorrow_kst()
+    for kw in initial_keywords:
+        db.add(
+            UserKeyword(
+                user_id=user.id,
+                keyword=kw,
+                is_active=True,
+                effective_from=effective_date,
+            )
         )
 
-        content = response.choices[0].message.content
-        parsed = json.loads(content)
+    db.commit()
+    db.refresh(user)
 
-        return SummarizeResponse(
+    token = create_access_token(user)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": _serialize_user(user),
+        "keywords_effective_from": effective_date.isoformat(),
+    }
+
+
+@app.post("/auth/login", tags=["Auth"])
+def login(req: LoginRequest, db: Session = Depends(get_db)):
+    username = req.username.strip()
+    user = db.query(User).filter(User.username == username).first()
+    if not user or not verify_password(req.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="아이디 또는 비밀번호가 올바르지 않습니다.",
+        )
+
+    token = create_access_token(user)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": _serialize_user(user),
+    }
+
+
+@app.get("/auth/me", tags=["Auth"])
+def get_me(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    keyword_count = (
+        db.query(UserKeyword)
+        .filter(UserKeyword.user_id == current_user.id, UserKeyword.is_active.is_(True))
+        .count()
+    )
+    scrap_count = db.query(Scrap).filter(Scrap.user_id == current_user.id).count()
+    return {
+        "user": _serialize_user(current_user),
+        "keyword_count": keyword_count,
+        "scrap_count": scrap_count,
+    }
+
+
+# ── User Keywords Endpoints ──────────────────────────────────────
+
+@app.get("/keywords", tags=["Keywords"])
+def list_keywords(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    today = today_kst()
+    rows = (
+        db.query(UserKeyword)
+        .filter(UserKeyword.user_id == current_user.id, UserKeyword.is_active.is_(True))
+        .order_by(UserKeyword.id.asc())
+        .all()
+    )
+
+    items = []
+    for row in rows:
+        is_applied_today = row.effective_from <= today
+        items.append(
+            {
+                "id": row.id,
+                "keyword": row.keyword,
+                "effective_from": row.effective_from.isoformat(),
+                "status": "active_today" if is_applied_today else "scheduled_tomorrow",
+                "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+            }
+        )
+
+    return {
+        "today_kst": today.isoformat(),
+        "next_collection_date": tomorrow_kst().isoformat(),
+        "schedule_time_kst": f"{COLLECT_HOUR_KST:02d}:{COLLECT_MINUTE_KST:02d}",
+        "keywords": items,
+    }
+
+
+@app.post("/keywords", status_code=status.HTTP_201_CREATED, tags=["Keywords"])
+def add_keyword(
+    req: KeywordCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    kw = req.keyword.strip()
+    if not kw:
+        raise HTTPException(status_code=400, detail="키워드를 입력해주세요.")
+
+    existing = (
+        db.query(UserKeyword)
+        .filter(UserKeyword.user_id == current_user.id, UserKeyword.keyword == kw)
+        .first()
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail="이미 등록된 키워드입니다.")
+
+    effective_date = tomorrow_kst()
+    row = UserKeyword(
+        user_id=current_user.id,
+        keyword=kw,
+        is_active=True,
+        effective_from=effective_date,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+
+    return {
+        "id": row.id,
+        "keyword": row.keyword,
+        "effective_from": row.effective_from.isoformat(),
+        "status": "scheduled_tomorrow",
+        "message": f"'{kw}' 키워드가 등록되었습니다. 내일({effective_date.isoformat()}) 수집 스케줄러부터 적용됩니다.",
+    }
+
+
+@app.put("/keywords", tags=["Keywords"])
+def replace_keywords(
+    req: KeywordBulkUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Replace the user's keyword list.
+    - Unchanged keywords retain their existing `effective_from`.
+    - Newly added keywords receive `effective_from = tomorrow_kst()`.
+    - Removed keywords are deleted so they are excluded from tomorrow's collection onward.
+    """
+    desired = _normalize_keywords(req.keywords)
+    desired_set = set(desired)
+    today = today_kst()
+    tomorrow = tomorrow_kst()
+
+    existing_rows = (
+        db.query(UserKeyword)
+        .filter(UserKeyword.user_id == current_user.id)
+        .all()
+    )
+    existing_by_kw = {row.keyword: row for row in existing_rows}
+
+    for row in existing_rows:
+        if row.keyword not in desired_set:
+            db.delete(row)
+
+    for kw in desired:
+        if kw not in existing_by_kw:
+            db.add(
+                UserKeyword(
+                    user_id=current_user.id,
+                    keyword=kw,
+                    is_active=True,
+                    effective_from=tomorrow,
+                )
+            )
+
+    db.commit()
+
+    updated_rows = (
+        db.query(UserKeyword)
+        .filter(UserKeyword.user_id == current_user.id, UserKeyword.is_active.is_(True))
+        .order_by(UserKeyword.id.asc())
+        .all()
+    )
+
+    return {
+        "today_kst": today.isoformat(),
+        "next_collection_date": tomorrow.isoformat(),
+        "keywords": [
+            {
+                "id": r.id,
+                "keyword": r.keyword,
+                "effective_from": r.effective_from.isoformat(),
+                "status": "active_today" if r.effective_from <= today else "scheduled_tomorrow",
+            }
+            for r in updated_rows
+        ],
+        "message": f"키워드가 저장되었습니다. 변경 사항은 내일({tomorrow.isoformat()}) 기사 수집 스케줄러부터 반영됩니다.",
+    }
+
+
+@app.delete("/keywords/{keyword_id}", tags=["Keywords"])
+def delete_keyword(
+    keyword_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    row = (
+        db.query(UserKeyword)
+        .filter(UserKeyword.id == keyword_id, UserKeyword.user_id == current_user.id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="키워드를 찾을 수 없습니다.")
+
+    kw_name = row.keyword
+    db.delete(row)
+    db.commit()
+    return {
+        "status": "deleted",
+        "keyword": kw_name,
+        "message": f"'{kw_name}' 키워드가 삭제되었습니다. 내일 수집 스케줄러부터 제외됩니다.",
+    }
+
+
+# ── News Feed & Manual Test Collection ───────────────────────────
+
+@app.get("/news", tags=["News"])
+def get_my_news(
+    keyword: Optional[str] = Query(default=None, description="수집 키워드 또는 제목 검색어"),
+    target_date: Optional[date] = Query(default=None, description="조회할 수집 날짜 (YYYY-MM-DD)"),
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """현재 로그인한 사용자의 DB 기반 수집 기사 목록을 반환한다."""
+    today = today_kst()
+
+    available_dates_rows = (
+        db.query(UserArticle.collected_date)
+        .filter(UserArticle.user_id == current_user.id)
+        .distinct()
+        .order_by(desc(UserArticle.collected_date))
+        .limit(14)
+        .all()
+    )
+    available_dates = [row[0].isoformat() for row in available_dates_rows]
+
+    effective_date = target_date
+    if effective_date is None:
+        effective_date = available_dates_rows[0][0] if available_dates_rows else today
+
+    query = (
+        db.query(UserArticle, Article)
+        .join(Article, UserArticle.article_id == Article.id)
+        .filter(
+            UserArticle.user_id == current_user.id,
+            UserArticle.collected_date == effective_date,
+        )
+    )
+
+    if keyword and keyword.strip():
+        kw_term = keyword.strip().lower()
+        rows = query.order_by(desc(UserArticle.id)).all()
+        filtered = [
+            (ua, art)
+            for ua, art in rows
+            if kw_term in ua.keyword.lower() or kw_term in art.title.lower()
+        ][:limit]
+    else:
+        filtered = query.order_by(desc(UserArticle.id)).limit(limit).all()
+
+    # Check user's scraps & cached summaries for quick UI badges
+    url_hashes = [art.url_hash for _, art in filtered]
+    scrap_map: dict[str, int] = {}
+    summary_set: set[str] = set()
+
+    if url_hashes:
+        scraps = (
+            db.query(Scrap)
+            .filter(Scrap.user_id == current_user.id, Scrap.url_hash.in_(url_hashes))
+            .all()
+        )
+        scrap_map = {s.url_hash: s.id for s in scraps}
+
+        summaries = (
+            db.query(ArticleSummary.url_hash)
+            .filter(ArticleSummary.url_hash.in_(url_hashes))
+            .all()
+        )
+        summary_set = {row[0] for row in summaries}
+
+    user_kws = (
+        db.query(UserKeyword)
+        .filter(UserKeyword.user_id == current_user.id, UserKeyword.is_active.is_(True))
+        .all()
+    )
+
+    articles_payload = [
+        {
+            "id": art.id,
+            "title": art.title,
+            "link": art.url,
+            "source": art.source,
+            "published": art.published,
+            "keyword": ua.keyword,
+            "collected_date": ua.collected_date.isoformat(),
+            "is_scrapped": art.url_hash in scrap_map,
+            "scrap_id": scrap_map.get(art.url_hash),
+            "has_summary": art.url_hash in summary_set,
+        }
+        for ua, art in filtered
+    ]
+
+    return {
+        "collected_date": effective_date.isoformat(),
+        "available_dates": available_dates,
+        "active_keywords": [k.keyword for k in user_kws if k.effective_from <= today],
+        "pending_keywords": [k.keyword for k in user_kws if k.effective_from > today],
+        "count": len(articles_payload),
+        "news": articles_payload,
+    }
+
+
+@app.post("/news/collect-now", tags=["News"])
+def collect_now_for_user(
+    include_pending: bool = Query(
+        default=True,
+        description="테스트용: 내일 적용 예정 키워드까지 포함해 지금 즉시 수집할지 여부",
+    ),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    테스트/데모용 즉시 수집 엔드포인트.
+    정규 스케줄러는 내일부터 적용되지만, 사용자가 즉시 결과를 확인하고 싶을 때 호출한다.
+    """
+    result = collect_news_for_date(
+        db,
+        target_date=today_kst(),
+        triggered_by="manual",
+        include_pending=include_pending,
+        target_user_id=current_user.id,
+    )
+    return result
+
+
+# ── LLM Summarization ────────────────────────────────────────────
+
+@app.post("/summarize", tags=["AI Summary"])
+async def summarize(
+    req: SummarizeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    기사 정보를 LLM API(OpenAI)에 전달하여 구조화 요약을 생성한다.
+    동일 URL 요약이 DB에 캐시되어 있으면 API 재호출 없이 즉시 반환한다.
+    """
+    try:
+        return await summarize_article(
+            db,
             title=req.title,
-            what=parsed.get("what", ""),
-            why=parsed.get("why", ""),
-            next=parsed.get("next", ""),
+            link=req.link,
+            source=req.source,
+            published=req.published,
+            user_id=current_user.id,
+            force_refresh=req.force_refresh,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error("LLM 요약 실패: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=f"LLM 요약 중 오류 발생: {exc}") from exc
+
+
+# ── Scrap Bookmarks Endpoints ────────────────────────────────────
+
+@app.get("/scraps", tags=["Scraps"])
+def list_scraps(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(Scrap)
+        .filter(Scrap.user_id == current_user.id)
+        .order_by(desc(Scrap.created_at), desc(Scrap.id))
+        .all()
+    )
+
+    url_hashes = [r.url_hash for r in rows]
+    summary_by_hash: dict[str, ArticleSummary] = {}
+    if url_hashes:
+        summaries = (
+            db.query(ArticleSummary)
+            .filter(ArticleSummary.url_hash.in_(url_hashes))
+            .all()
+        )
+        summary_by_hash = {s.url_hash: s for s in summaries}
+
+    items = []
+    for s in rows:
+        summary_obj = s.summary or summary_by_hash.get(s.url_hash)
+        items.append(
+            {
+                "id": s.id,
+                "article_url": s.article_url,
+                "title": s.title,
+                "source": s.source,
+                "published": s.published,
+                "keyword": s.keyword,
+                "memo": s.memo,
+                "created_at": s.created_at.isoformat() if s.created_at else None,
+                "summary": (
+                    serialize_summary(summary_obj, cache_hit=True)
+                    if summary_obj
+                    else None
+                ),
+            }
         )
 
-    except json.JSONDecodeError as e:
-        raise HTTPException(status_code=500, detail=f"LLM 응답 파싱 오류: {e}")
-    except Exception as e:
-        logger.error(f"LLM 요약 실패: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"LLM 요약 중 오류 발생: {str(e)}")
+    return {"count": len(items), "scraps": items}
+
+
+@app.post("/scraps", status_code=status.HTTP_201_CREATED, tags=["Scraps"])
+def create_scrap(
+    req: ScrapCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    url = req.article_url.strip()
+    u_hash = hash_url(url)
+
+    existing = (
+        db.query(Scrap)
+        .filter(Scrap.user_id == current_user.id, Scrap.url_hash == u_hash)
+        .first()
+    )
+    summary_obj = db.query(ArticleSummary).filter(ArticleSummary.url_hash == u_hash).first()
+
+    if existing:
+        if req.memo:
+            existing.memo = req.memo.strip()
+        if summary_obj and existing.summary_id is None:
+            existing.summary_id = summary_obj.id
+        db.commit()
+        db.refresh(existing)
+        return {
+            "id": existing.id,
+            "article_url": existing.article_url,
+            "already_scrapped": True,
+            "has_summary": summary_obj is not None,
+            "message": "이미 스크랩된 기사입니다.",
+        }
+
+    scrap = Scrap(
+        user_id=current_user.id,
+        article_url=url,
+        url_hash=u_hash,
+        title=req.title.strip(),
+        source=req.source.strip(),
+        published=req.published.strip(),
+        keyword=req.keyword.strip(),
+        memo=req.memo.strip(),
+        summary_id=summary_obj.id if summary_obj else None,
+    )
+    db.add(scrap)
+    db.commit()
+    db.refresh(scrap)
+
+    return {
+        "id": scrap.id,
+        "article_url": scrap.article_url,
+        "already_scrapped": False,
+        "has_summary": summary_obj is not None,
+        "message": "스크랩에 저장되었습니다.",
+    }
+
+
+@app.delete("/scraps/{scrap_id}", tags=["Scraps"])
+def delete_scrap(
+    scrap_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    scrap = (
+        db.query(Scrap)
+        .filter(Scrap.id == scrap_id, Scrap.user_id == current_user.id)
+        .first()
+    )
+    if not scrap:
+        raise HTTPException(status_code=404, detail="스크랩을 찾을 수 없습니다.")
+
+    db.delete(scrap)
+    db.commit()
+    return {"status": "deleted", "id": scrap_id}
+
+
+# ── Internal Endpoints (for AWS EventBridge + Lambda) ────────────
+
+@app.get("/internal/keywords", tags=["Internal"], dependencies=[Depends(_verify_internal_token)])
+def internal_get_active_keywords(
+    target_date: Optional[date] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    """Lambda가 DB에 등록된 오늘자 수집 대상 키워드 목록을 조회한다."""
+    run_date = target_date or today_kst()
+    rows = (
+        db.query(UserKeyword.keyword)
+        .filter(
+            UserKeyword.is_active.is_(True),
+            UserKeyword.effective_from <= run_date,
+        )
+        .distinct()
+        .all()
+    )
+    keywords = sorted({r[0].strip() for r in rows if r[0] and r[0].strip()})
+    return {
+        "target_date": run_date.isoformat(),
+        "count": len(keywords),
+        "keywords": keywords,
+    }
+
+
+@app.post("/internal/articles", tags=["Internal"], dependencies=[Depends(_verify_internal_token)])
+def internal_ingest_articles(
+    req: ExternalArticlesIngestRequest,
+    db: Session = Depends(get_db),
+):
+    """Lambda가 수집한 RSS 기사 목록을 EC2 DB에 적재한다."""
+    items = [item.model_dump() for item in req.articles]
+    return ingest_external_articles(
+        db,
+        items=items,
+        target_date=req.target_date or today_kst(),
+        triggered_by="lambda",
+    )
+
+
+@app.post("/internal/collect", tags=["Internal"], dependencies=[Depends(_verify_internal_token)])
+def internal_trigger_collect(
+    target_date: Optional[date] = Query(default=None),
+    include_pending: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    """EventBridge/Lambda가 EC2 전체 일일 수집을 트리거할 때 사용한다."""
+    return collect_news_for_date(
+        db,
+        target_date=target_date or today_kst(),
+        triggered_by="lambda",
+        include_pending=include_pending,
+    )
